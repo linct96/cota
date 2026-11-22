@@ -1,7 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises'
 import { z } from 'zod'
-import { accountProductSchema } from '../../shared/accounts'
-import type { AccountProduct } from '../../shared/accounts'
+import { usageProductSchema } from '../../shared/usage-analytics'
+import type { UsageProduct } from '../../shared/usage-analytics'
 import type { UsageRecord } from './sessions'
 import { writePrivate } from '../accounts/files'
 
@@ -33,7 +33,7 @@ const record = z.strictObject({
 const cacheSchema = z.strictObject({
   // Bump when session parsing or deduplication rules change.
   version: z.literal(1),
-  product: accountProductSchema,
+  product: usageProductSchema,
   roots: z.array(z.string()),
   files: z.array(
     z.tuple([
@@ -61,7 +61,7 @@ export async function sessionFingerprint(path: string): Promise<string> {
 
 export async function readSessionCache(
   path: string | undefined,
-  product: AccountProduct,
+  product: UsageProduct,
   roots: string[],
 ): Promise<Map<string, CachedSession>> {
   if (path) {
@@ -78,7 +78,7 @@ export async function readSessionCache(
 
 export async function writeSessionCache(
   path: string,
-  product: AccountProduct,
+  product: UsageProduct,
   roots: string[],
   files: Map<string, CachedSession>,
 ): Promise<void> {

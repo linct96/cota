@@ -1,6 +1,9 @@
 import { z } from 'zod'
-import type { AccountProduct } from './accounts'
+import { accountProductSchema } from './accounts'
 import type { Result } from './contracts'
+
+export const usageProductSchema = z.enum([...accountProductSchema.options, 'agy'])
+export type UsageProduct = z.infer<typeof usageProductSchema>
 
 export const usageRangeSchema = z.enum(['today', '7d', '30d', 'all'])
 export type UsageRange = z.infer<typeof usageRangeSchema>
@@ -56,7 +59,7 @@ export interface UsageAnalytics {
 
 export interface UsageAnalyticsAPI {
   clearCache: () => Promise<Result<void>>
-  query: (product: AccountProduct, range: UsageRange) => Promise<Result<UsageAnalytics>>
+  query: (product: UsageProduct, range: UsageRange) => Promise<Result<UsageAnalytics>>
   listPrices: () => Promise<Result<ModelPrice[]>>
   savePrice: (price: ModelPrice, replace: boolean) => Promise<Result<void>>
   deletePrice: (key: ModelPriceKey) => Promise<Result<void>>

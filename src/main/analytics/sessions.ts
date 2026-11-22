@@ -1,8 +1,7 @@
 import { createReadStream } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { basename, dirname, extname, join, parse } from 'node:path'
-import type { AccountProduct } from '../../shared/accounts'
-import type { UsageTokens } from '../../shared/usage-analytics'
+import type { UsageProduct, UsageTokens } from '../../shared/usage-analytics'
 import { object } from '../accounts/files'
 import { readSessionCache, sessionFingerprint, writeSessionCache } from './session-cache'
 import type { CachedSession } from './session-cache'
@@ -33,6 +32,7 @@ export interface SessionScan {
 const MAX_LINE_BYTES = 8 * 1024 * 1024
 const MAX_RECORDS = 500_000
 const USAGE_KEY = Buffer.from('usage"')
+const AGY_USAGE_KEY = Buffer.from('input_tokens"')
 const string = (value: unknown) =>
   typeof value === 'string' && value.length <= 200 && !/[\0\r\n]/.test(value) ? value : ''
 const count = (value: unknown): number | null =>
@@ -137,6 +137,7 @@ function delta(current: UsageTokens, previous?: UsageTokens): UsageTokens | null
 
 async function readLines(
   path: string,
+  usageKey: Buffer,
   visit: (value: unknown, index: number) => void,
 ): Promise<number> {
   let parts: Buffer[] = []
@@ -148,9 +149,9 @@ async function readLines(
   let index = 0
   const scanUsage = (part: Buffer) => {
     if (oversizedHasUsage || !part.length) return
-    const windowSize = USAGE_KEY.length - 1
+    const windowSize = usageKey.length - 1
     const boundary = Buffer.concat([oversizedTail, part.subarray(0, windowSize)])
-    if (boundary.includes(USAGE_KEY) || part.includes(USAGE_KEY)) {
+    if (boundary.includes(usageKey) || part.includes(usageKey)) {
       oversizedHasUsage = true
       oversizedTail = Buffer.alloc(0)
       return
@@ -221,7 +222,7 @@ function addRecord(records: Map<string, UsageRecord>, id: string, record: UsageR
 }
 
 export async function scanSessions(
-  product: AccountProduct,
+  product: UsageProduct,
   roots: string[],
   cachePath?: string,
 ): Promise<SessionScan> {
@@ -231,9 +232,9 @@ export async function scanSessions(
   let cacheChanged = false
   let skippedFiles = 0
   let skippedRecords = 0
-  const directories = [...roots]
+  const directories = roots.map((directory) => ({ directory, depth: 0 }))
   while (directories.length) {
-    const directory = directories.pop()!
+    const { directory, depth } = directories.pop()!
     let entries
     try {
       entries = await readdir(directory, { withFileTypes: true })
@@ -244,7 +245,14 @@ export async function scanSessions(
     for (const entry of entries) {
       const path = join(directory, entry.name)
       if (entry.isDirectory()) {
-        directories.push(path)
+        if (
+          product === 'agy' &&
+          depth !== 0 &&
+          !(depth === 1 && entry.name === '.system_generated') &&
+          !(depth === 2 && entry.name === 'logs')
+        )
+          continue
+        directories.push({ directory: path, depth: depth + 1 })
         continue
       }
       if (entry.isSymbolicLink()) {
@@ -253,7 +261,11 @@ export async function scanSessions(
       }
       if (
         !entry.isFile() ||
-        (product === 'grok' ? entry.name !== 'updates.jsonl' : extname(entry.name) !== '.jsonl')
+        (product === 'agy'
+          ? depth !== 3 || entry.name !== 'transcript.jsonl'
+          : product === 'grok'
+            ? entry.name !== 'updates.jsonl'
+            : extname(entry.name) !== '.jsonl')
       )
         continue
       const fileRecords = new Map<string, UsageRecord>()
@@ -262,7 +274,7 @@ export async function scanSessions(
         addRecord(records, id, record)
       }
       const skippedBefore = skippedRecords
-      let session = path
+      let session = product === 'agy' ? basename(dirname(dirname(directory))) : path
       let model = ''
       let provider = ''
       let turn = ''
@@ -283,8 +295,47 @@ export async function scanSessions(
           continue
         }
         cacheChanged = true
-        const malformed = await readLines(path, (raw, index) => {
+        const usageKey = product === 'agy' ? AGY_USAGE_KEY : USAGE_KEY
+        const malformed = await readLines(path, usageKey, (raw, index) => {
           const row = object(raw)
+          if (product === 'agy') {
+            if (
+              row.type !== 'PLANNER_RESPONSE' ||
+              !('input_tokens' in row || 'output_tokens' in row || 'cache_read_tokens' in row)
+            )
+              return
+            const fresh = count(row.input_tokens)
+            const cacheRead = count(row.cache_read_tokens)
+            const usage = tokens(
+              fresh === null || cacheRead === null ? null : fresh + cacheRead,
+              count(row.output_tokens),
+              cacheRead,
+              0,
+              null,
+            )
+            const step = count(row.step_index)
+            const timestamp = time(row.created_at)
+            if (!usage || step === null || timestamp === null) {
+              skippedRecords++
+              return
+            }
+            if (!usage.total) return
+            model = string(row.model)
+            provider = model.startsWith('gemini-')
+              ? 'google'
+              : model.startsWith('claude-')
+                ? 'anthropic'
+                : 'antigravity'
+            add(key(product, session, String(step)), {
+              session,
+              timestamp,
+              turn: String(step),
+              tokens: usage,
+              turns: 1,
+              parts: [{ provider, model, tokens: usage, cost: null, turns: 1 }],
+            })
+            return
+          }
           const payload = object(row.payload)
           if (product === 'codex') {
             if (row.type === 'session_meta') {

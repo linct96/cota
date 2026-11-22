@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Navigate } from '@tanstack/react-router'
 import { flushSync } from 'react-dom'
 import { DragDropProvider, KeyboardSensor, PointerSensor } from '@dnd-kit/react'
 import { isSortable } from '@dnd-kit/react/sortable'
@@ -87,6 +88,7 @@ function useNowMinute(): number {
 export function AccountsPage() {
   const product = useAgents((state) => state.activeProduct)
   const now = useNowMinute()
+  if (product === 'agy') return <Navigate to="/agents/analytics" replace />
   return <ProductAccountsPage key={product} product={product} now={now} />
 }
 

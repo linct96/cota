@@ -17,9 +17,8 @@ import { aggregateUsage } from '../../../src/main/analytics/aggregate'
 import { ModelPrices, fetchModelPrices } from '../../../src/main/analytics/pricing'
 import { scanSessions } from '../../../src/main/analytics/sessions'
 import * as sessionCache from '../../../src/main/analytics/session-cache'
-import type { AccountProduct } from '../../../src/shared/accounts'
 import { UsageAnalyticsService, sessionRoots } from '../../../src/main/analytics/service'
-import type { ModelPrice } from '../../../src/shared/usage-analytics'
+import type { ModelPrice, UsageProduct } from '../../../src/shared/usage-analytics'
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
@@ -54,7 +53,7 @@ async function jsonl(path: string, rows: unknown[], tail = '') {
   await writeFile(path, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n${tail}`)
 }
 
-async function cachedScan(product: AccountProduct, roots: string[]) {
+async function cachedScan(product: UsageProduct, roots: string[]) {
   const expected = await scanSessions(product, roots)
   const cache = join(root, 'cache', `${product}.json`)
   expect(await scanSessions(product, roots, cache)).toEqual(expected)
@@ -74,6 +73,39 @@ afterEach(async () => {
 })
 
 describe('local usage analytics', () => {
+  it('counts unique Antigravity responses by CLI conversation, including cached input', async () => {
+    const roots = sessionRoots('agy', root)
+    expect(roots).toEqual([join(root, '.gemini', 'antigravity-cli', 'brain')])
+    const response = {
+      type: 'PLANNER_RESPONSE',
+      created_at: timestamp,
+      step_index: 0,
+      model: 'gemini-example',
+      input_tokens: 2,
+      cache_read_tokens: 20,
+      output_tokens: 3,
+    }
+    const logs = (id: string) => join(roots[0], id, '.system_generated', 'logs', 'transcript.jsonl')
+    await jsonl(logs('first'), [
+      response,
+      response,
+      { type: 'USER_INPUT' },
+      { ...response, step_index: 1, output_tokens: -1 },
+    ])
+    await jsonl(logs('second'), [response])
+    await jsonl(join(roots[0], 'first', 'artifacts', 'logs', 'transcript.jsonl'), [response])
+    const scan = await cachedScan('agy', roots)
+    expect(scan.skippedRecords).toBe(1)
+    expect(scan.records.map((r) => r.session).sort()).toEqual(['first', 'second'])
+    expect(aggregateUsage(scan, 'all', [], now)).toMatchObject({
+      total: { input: 44, cacheRead: 40, output: 6, total: 50 },
+      sessionCount: 2,
+      turnCount: 2,
+      estimatedCost: null,
+      models: [{ provider: 'google', model: response.model }],
+    })
+  })
+
   it('deduplicates Codex cumulative snapshots and archived copies', async () => {
     const snapshot = (input: number, output: number, cached: number, reasoning: number) => ({
       type: 'event_msg',

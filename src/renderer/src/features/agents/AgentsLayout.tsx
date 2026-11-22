@@ -1,8 +1,8 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { ClaudeCode, Grok, OpenAI, Pi } from '@lobehub/icons'
+import { Antigravity, ClaudeCode, Grok, OpenAI, Pi } from '@lobehub/icons'
 import { ChartNoAxesCombined, Check, ChevronDown, UsersRound } from 'lucide-react'
 import { ACCOUNT_PRODUCTS } from '../../../../shared/accounts'
-import type { AccountProduct } from '../../../../shared/accounts'
+import type { UsageProduct } from '../../../../shared/usage-analytics'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -26,8 +26,10 @@ import { useAgents } from './agents-store'
 import { useLeftPanel } from '@/state/left-panel-store'
 import { cn } from '@/lib/utils'
 
-const PRODUCT_ORDER: AccountProduct[] = ['claude', 'codex', 'grok', 'pi']
+const PRODUCTS = { ...ACCOUNT_PRODUCTS, agy: { name: 'Antigravity' } }
+const PRODUCT_ORDER: UsageProduct[] = ['agy', 'claude', 'codex', 'grok', 'pi']
 const PRODUCT_ICONS = {
+  agy: Antigravity,
   claude: ClaudeCode,
   codex: OpenAI,
   grok: Grok,
@@ -62,7 +64,7 @@ export function AgentsLayout() {
                       className="agents-agent-trigger h-9 max-w-full justify-start gap-2 px-2.5 text-sm text-sidebar-foreground has-data-[icon=inline-start]:pl-2.5"
                       variant="ghost"
                       size="lg"
-                      aria-label={`管理的 Agent：${ACCOUNT_PRODUCTS[activeProduct].name}`}
+                      aria-label={`管理的 Agent：${PRODUCTS[activeProduct].name}`}
                     />
                   }
                 >
@@ -71,9 +73,7 @@ export function AgentsLayout() {
                     data-icon="inline-start"
                     aria-hidden="true"
                   />
-                  <span className="agents-agent-name truncate">
-                    {ACCOUNT_PRODUCTS[activeProduct].name}
-                  </span>
+                  <span className="agents-agent-name truncate">{PRODUCTS[activeProduct].name}</span>
                   <ChevronDown
                     className="agents-agent-chevron text-app-muted-foreground"
                     data-icon="inline-end"
@@ -101,7 +101,7 @@ export function AgentsLayout() {
                         >
                           <Icon className="agents-agent-option-icon" aria-hidden="true" />
                           <span className="agents-agent-option-label">
-                            {ACCOUNT_PRODUCTS[product].name}
+                            {PRODUCTS[product].name}
                           </span>
                           {selected && (
                             <Check
@@ -125,22 +125,24 @@ export function AgentsLayout() {
               <SidebarGroup className="agents-nav-group shrink-0">
                 <SidebarGroupContent className="agents-nav-group-content">
                   <SidebarMenu className="agents-nav-items">
-                    <SidebarMenuItem className="agents-nav-item">
-                      <SidebarMenuButton
-                        className="agents-accounts-link"
-                        isActive={pathname === '/agents/accounts'}
-                        render={
-                          <Link
-                            to="/agents/accounts"
-                            aria-current={pathname === '/agents/accounts' ? 'page' : undefined}
-                            className="agents-accounts-route"
-                          />
-                        }
-                      >
-                        <UsersRound className="agents-accounts-icon" aria-hidden="true" />
-                        <span className="agents-accounts-label">账号管理</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
+                    {activeProduct !== 'agy' && (
+                      <SidebarMenuItem className="agents-nav-item">
+                        <SidebarMenuButton
+                          className="agents-accounts-link"
+                          isActive={pathname === '/agents/accounts'}
+                          render={
+                            <Link
+                              to="/agents/accounts"
+                              aria-current={pathname === '/agents/accounts' ? 'page' : undefined}
+                              className="agents-accounts-route"
+                            />
+                          }
+                        >
+                          <UsersRound className="agents-accounts-icon" aria-hidden="true" />
+                          <span className="agents-accounts-label">账号管理</span>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )}
                     <SidebarMenuItem className="agents-nav-item">
                       <SidebarMenuButton
                         className="agents-analytics-link"

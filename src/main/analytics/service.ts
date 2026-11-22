@@ -2,18 +2,12 @@ import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { accountProductSchema } from '../../shared/accounts'
-import { usageRangeSchema } from '../../shared/usage-analytics'
-import type { AccountProduct } from '../../shared/accounts'
-import type { UsageAnalytics, UsageRange } from '../../shared/usage-analytics'
+import { usageProductSchema, usageRangeSchema } from '../../shared/usage-analytics'
+import type { UsageAnalytics, UsageProduct, UsageRange } from '../../shared/usage-analytics'
 import type { Result } from '../../shared/contracts'
 import type { ModelPrices } from './pricing'
 
-export function sessionRoots(
-  product: AccountProduct,
-  home = homedir(),
-  env = process.env,
-): string[] {
+export function sessionRoots(product: UsageProduct, home = homedir(), env = process.env): string[] {
   const directory = (value: string | undefined, fallback: string) => {
     if (!value) return fallback
     if (value === '~') return home
@@ -21,6 +15,8 @@ export function sessionRoots(
     return isAbsolute(value) ? value : resolve(value)
   }
   switch (product) {
+    case 'agy':
+      return [join(home, '.gemini', 'antigravity-cli', 'brain')]
     case 'codex': {
       const root = directory(env.CODEX_HOME, join(home, '.codex'))
       return [join(root, 'sessions'), join(root, 'archived_sessions')]
@@ -47,7 +43,7 @@ export class UsageAnalyticsService {
   ) {}
 
   async query(productInput: unknown, rangeInput: unknown): Promise<UsageAnalytics> {
-    const product = accountProductSchema.parse(productInput)
+    const product = usageProductSchema.parse(productInput)
     const range = usageRangeSchema.parse(rangeInput)
     while (this.clearing) await this.clearing.catch(() => {})
     if (this.disposed) throw new Error('统计已取消。')
@@ -75,7 +71,7 @@ export class UsageAnalyticsService {
     return this.clearing
   }
 
-  private async runQuery(product: AccountProduct, range: UsageRange): Promise<UsageAnalytics> {
+  private async runQuery(product: UsageProduct, range: UsageRange): Promise<UsageAnalytics> {
     const generation = ++this.generation
     this.cancel?.()
     const prices = await this.prices.list()

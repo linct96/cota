@@ -8,6 +8,7 @@ import type {
   AccountUsageRefreshStatus,
   AddAccountInput,
 } from '../../../../shared/accounts'
+import type { UsageProduct } from '../../../../shared/usage-analytics'
 import { unwrap } from '../../../../shared/contracts'
 
 type OAuthProgress =
@@ -15,7 +16,7 @@ type OAuthProgress =
   | { product: AccountProduct; stage: 'starting'; message: string }
 
 interface AgentsState {
-  activeProduct: AccountProduct
+  activeProduct: UsageProduct
   refreshing: Record<string, boolean>
   refreshErrors: Record<string, string | undefined>
   usageRefreshStatuses: Record<string, AccountUsageRefreshStatus | undefined>
@@ -26,7 +27,7 @@ interface AgentsState {
   addDrafts: Partial<Record<AccountProduct, AddAccountInput>>
   renameDrafts: Record<string, string | undefined>
   oauthProgress?: OAuthProgress
-  selectProduct: (product: AccountProduct) => void
+  selectProduct: (product: UsageProduct) => void
   perform: (
     product: AccountProduct,
     key: string,
@@ -248,7 +249,8 @@ export function watchAccountUsageRefresh(): () => void {
       useAgents.setState((state) => {
         const next = { ...state.usageRefreshStatuses }
         // A refresh may have finished before the listener was attached.
-        const changed = new Set<AccountProduct>([state.activeProduct])
+        const changed = new Set<AccountProduct>()
+        if (state.activeProduct !== 'agy') changed.add(state.activeProduct)
         for (const [id, status] of Object.entries(next)) {
           if (status && !received.has(id) && !snapshot.has(id)) {
             next[id] = undefined
