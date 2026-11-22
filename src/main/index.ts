@@ -1,4 +1,4 @@
-import { app, dialog, nativeTheme, powerMonitor } from 'electron'
+import { app, dialog, nativeTheme, powerMonitor, systemPreferences } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -104,6 +104,15 @@ if (!app.isPackaged) {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  if (process.platform === 'darwin') {
+    systemPreferences.registerDefaults({
+      NSDisabledDictationMenuItem: true,
+      NSDisabledCharacterPaletteMenuItem: true,
+      // shortcut: undocumented AppKit default; revisit if a macOS update restores AutoFill.
+      NSAutoFillSystemInsertMenuEnabled: false,
+    })
+  }
+
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore()
     window?.show()

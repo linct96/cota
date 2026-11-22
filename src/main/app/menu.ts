@@ -16,15 +16,15 @@ export function installMenu(
         {
           label: appName,
           submenu: [
-            { role: 'about' },
+            { role: 'about', label: `关于 ${appName}` },
             {
-              label: 'Settings',
+              label: '设置',
               accelerator: accelerator('settings'),
               click: () => sendShortcut('settings'),
             },
             { role: 'quit', label: '退出 Cota（保留终端会话）' },
             { label: '结束全部任务并退出', click: stopAllAndQuit },
-            // Hidden menu items keep application and native editing shortcuts registered.
+            // Hidden menu items keep application shortcuts registered.
             ...COTA_SHORTCUTS.flatMap(([id, label]) => {
               if (id === 'settings') return []
               return [
@@ -36,21 +36,22 @@ export function installMenu(
                 },
               ]
             }),
-            ...(
-              [
-                'undo',
-                'redo',
-                'cut',
-                'copy',
-                'paste',
-                'selectAll',
-                'hide',
-                'hideOthers',
-                'unhide',
-                'minimize',
-                'zoom',
-              ] as const
-            ).map((role) => ({ role, visible: false })),
+            ...(['hide', 'hideOthers', 'unhide', 'minimize', 'zoom'] as const).map((role) => ({
+              role,
+              visible: false,
+            })),
+          ],
+        },
+        {
+          label: '编辑',
+          submenu: [
+            { role: 'undo', label: '撤销' },
+            { role: 'redo', label: '重做' },
+            { type: 'separator' },
+            { role: 'cut', label: '剪切' },
+            { role: 'copy', label: '复制' },
+            { role: 'paste', label: '粘贴' },
+            { role: 'selectAll', label: '全选' },
           ],
         },
       ]),
