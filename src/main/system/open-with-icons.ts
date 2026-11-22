@@ -1,7 +1,9 @@
-import { app } from 'electron'
+import { app, nativeImage } from 'electron'
+import { execFile } from 'node:child_process'
 import { open as openFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import {
   isSystemFileManagerOpener,
   parseArguments,
@@ -13,6 +15,18 @@ import { findExecutable, loginShellEnvironment, shellEnvironment } from './shell
 const MAX_RESOLVED_CACHE = 200
 const MISSING_CACHE_TTL_MS = 30_000
 const ICON_SIZE_PX = 64
+const exec = promisify(execFile)
+
+// Electron's macOS file icon loader returns the generic .app icon, not the bundle icon.
+const macIconScript = `
+ObjC.import('AppKit')
+function run([path]) {
+  const icon = $.NSWorkspace.sharedWorkspace.iconForFile(path)
+  const bitmap = $.NSBitmapImageRep.imageRepWithData(icon.TIFFRepresentation)
+  const png = bitmap.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}))
+  return ObjC.unwrap(png.base64EncodedStringWithOptions(0))
+}
+`
 
 const resolvedIconCache = new Map<string, string>()
 const missingIconCache = new Map<string, number>()
@@ -226,14 +240,23 @@ async function resolveIconTarget(opener: WorkspaceOpenerIconInput): Promise<stri
   return undefined
 }
 
+async function readMacIcon(path: string): Promise<Electron.NativeImage> {
+  const { stdout } = await exec(
+    '/usr/bin/osascript',
+    ['-l', 'JavaScript', '-e', macIconScript, '--', path],
+    { timeout: 5_000, maxBuffer: 8 * 1024 * 1024 },
+  )
+  return nativeImage.createFromBuffer(Buffer.from(stdout.trim(), 'base64'))
+}
+
 async function extractIconDataUrl(opener: WorkspaceOpenerIconInput): Promise<string | undefined> {
   const targetPath = await resolveIconTarget(opener)
   if (!targetPath) return undefined
   try {
-    // Electron 44.8.0 traps in the macOS icon loader for 'large'.
-    const image = await app.getFileIcon(targetPath, {
-      size: process.platform === 'darwin' ? 'normal' : 'large',
-    })
+    const image =
+      process.platform === 'darwin'
+        ? await readMacIcon(targetPath)
+        : await app.getFileIcon(targetPath, { size: 'large' })
     if (image.isEmpty()) return undefined
     const { width, height } = image.getSize()
     const normalized =
