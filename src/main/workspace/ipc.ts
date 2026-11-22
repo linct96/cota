@@ -1,6 +1,7 @@
 import { dialog, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type { WorkspaceLayout, WorkspaceTarget, WorktreeScan } from '../../shared/contracts'
+import { PRESET_OPENERS } from '../../shared/open-with'
 import type { IpcHandler } from '../app/ipc'
 import type { ConfigStore } from '../settings/config-store'
 import type { AppLifecycle, RemovalTarget } from '../app/lifecycle'
@@ -10,6 +11,7 @@ import type { WorktreeManager } from '../git/worktrees/manager'
 import type { WorktreeSetupService } from '../git/worktrees/setup'
 import type { GitResources } from '../git/ipc'
 import { listWorkspaceOpeners, openWorkspaceWith } from '../system/open-with'
+import { getWorkspaceOpenerIcons } from '../system/open-with-icons'
 import { absolutePath, projectDirectory, workspaceRemoval } from '../validation'
 
 export function registerWorkspaceIPC(deps: {
@@ -277,6 +279,21 @@ export function registerWorkspaceIPC(deps: {
     worktrees.withTerminalTarget(target, (binding) => binding.cwd),
   )
   handle('workspace:openers', () => listWorkspaceOpeners(config.snapshot().preferences))
+  handle('workspace:opener-icons', (ids: unknown) => {
+    if (
+      !Array.isArray(ids) ||
+      ids.length > 60 ||
+      !ids.every((id) => typeof id === 'string' && /^[\w-]{1,64}$/.test(id))
+    )
+      throw new Error('打开方式图标请求参数无效。')
+
+    const requested = new Set(ids)
+    const openers = [
+      ...listWorkspaceOpeners(config.snapshot().preferences),
+      ...PRESET_OPENERS,
+    ].filter((opener) => requested.has(opener.id))
+    return openers.length ? getWorkspaceOpenerIcons(openers) : {}
+  })
   handle('workspace:open-with', async (path: unknown, openerId: unknown) => {
     const directory =
       typeof path === 'string'

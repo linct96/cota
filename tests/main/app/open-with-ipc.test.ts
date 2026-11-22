@@ -83,6 +83,36 @@ describe('Workspace program launch IPC', () => {
     expect(mocks.close).not.toHaveBeenCalled()
   })
 
+  it('resolves icons only for configured openers and built-in presets', async () => {
+    const icons = mocks.handlers.get('workspace:opener-icons')!
+    const configured = { id: 'editor', name: 'Editor', command: 'editor', arguments: '{path}' }
+    const fileManager = {
+      id: 'system-file-manager',
+      name: 'File Manager',
+      command: 'open',
+      arguments: '{path}',
+    }
+    const allowed = [configured, fileManager]
+    mocks.listWorkspaceOpeners.mockReturnValueOnce(allowed).mockReturnValueOnce(allowed)
+    const value = { 'system-file-manager': 'data:image/png;base64,ZmFrZQ==' }
+    mocks.getWorkspaceOpenerIcons.mockResolvedValueOnce(value)
+
+    expect(await icons(event, [configured])).toMatchObject({ ok: false })
+    expect(await icons({ ...event, senderFrame: {} }, ['editor'])).toMatchObject({ ok: false })
+    expect(await icons(event, ['unknown'])).toEqual({ ok: true, value: {} })
+    expect(mocks.getWorkspaceOpenerIcons).not.toHaveBeenCalled()
+
+    expect(await icons(event, ['editor', 'system-file-manager', 'vscode', 'unknown'])).toEqual({
+      ok: true,
+      value,
+    })
+    expect(mocks.getWorkspaceOpenerIcons).toHaveBeenCalledExactlyOnceWith([
+      configured,
+      fileManager,
+      { id: 'vscode', name: 'VS Code', command: 'code', arguments: '{path}' },
+    ])
+  })
+
   it('rejects untrusted frames, unknown projects, and arbitrary program definitions', async () => {
     const open = mocks.handlers.get('workspace:open-with')!
     expect(await open(event, path, 'zed')).toMatchObject({ ok: false })

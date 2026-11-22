@@ -4,7 +4,11 @@ import { openerFormSchema } from '@/features/workspace/open-with/schemas'
 import { abbreviateHomePath } from '@/lib/utils'
 import { ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { WorkspaceOpener } from '../../../../../shared/contracts'
-import { preferredWorkspaceOpener, withSystemFileManager } from '../../../../../shared/open-with'
+import {
+  PRESET_OPENERS,
+  preferredWorkspaceOpener,
+  withSystemFileManager,
+} from '../../../../../shared/open-with'
 import { useWorkspace } from '@/state/workspace'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -26,8 +30,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { OpenerIcon, PRESET_OPENERS } from '@/features/workspace/open-with/OpenWithIcons'
-import type { PresetOpener } from '@/features/workspace/open-with/OpenWithIcons'
+import { OpenerIcon } from '@/features/workspace/open-with/OpenWithIcons'
 
 export function OpenWithSettings() {
   const preferences = useWorkspace((state) => state.preferences)
@@ -45,6 +48,7 @@ export function OpenWithSettings() {
   const [dialogMode, setDialogMode] = useState<'add' | 'edit'>('add')
   const [editingId, setEditingId] = useState<string | null>(null)
   const persisting = useRef(false)
+
   const form = useForm({
     defaultValues: { name: '', command: '', arguments: '{path}' },
     validationLogic: revalidateLogic({ mode: 'change' }),
@@ -91,7 +95,7 @@ export function OpenWithSettings() {
     }
   }
 
-  async function handleAddPreset(preset: PresetOpener) {
+  async function handleAddPreset(preset: WorkspaceOpener) {
     const id = openers.some((item) => item.id === preset.id) ? crypto.randomUUID() : preset.id
     const next: WorkspaceOpener = {
       id,
@@ -167,12 +171,7 @@ export function OpenWithSettings() {
                     onClick={() => void handleAddPreset(preset)}
                   >
                     <span className="open-with-preset-name-wrap flex items-center gap-2">
-                      <OpenerIcon
-                        name={preset.name}
-                        command={preset.command}
-                        id={preset.id}
-                        className="open-with-preset-icon"
-                      />
+                      <OpenerIcon {...preset} className="open-with-preset-icon size-4" />
                       <span className="open-with-preset-name">{preset.name}</span>
                     </span>
                     {isAdded && (
@@ -211,12 +210,7 @@ export function OpenWithSettings() {
               className="open-with-item flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 transition-colors hover:bg-muted/30"
             >
               <div className="open-with-item-main flex min-w-0 flex-1 basis-64 items-center gap-3">
-                <OpenerIcon
-                  name={opener.name}
-                  command={opener.command}
-                  id={opener.id}
-                  className="open-with-item-icon size-5 shrink-0"
-                />
+                <OpenerIcon {...opener} className="open-with-item-icon size-5 shrink-0" />
                 <div className="open-with-item-meta flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="open-with-item-heading flex min-w-0 items-center gap-2">
                     <span

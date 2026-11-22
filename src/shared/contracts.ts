@@ -586,6 +586,7 @@ export interface DesktopAPI {
   stopWorktreeSetup: (target: WorkspaceTarget) => Promise<Result<void>>
   workspacePath: (target: WorkspaceTarget) => Promise<Result<string>>
   listWorkspaceOpeners: () => Promise<Result<WorkspaceOpener[]>>
+  getWorkspaceOpenerIcons: (ids: string[]) => Promise<Result<Record<string, string>>>
   openWorkspaceWith: (path: string | WorkspaceTarget, openerId: string) => Promise<Result<void>>
   removeWorkspace: (target: RemoveWorkspace) => Promise<Result<boolean>>
   removeProject: (path: string) => Promise<Result<boolean>>

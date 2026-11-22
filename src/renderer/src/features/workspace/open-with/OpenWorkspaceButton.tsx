@@ -79,7 +79,7 @@ export function OpenWorkspaceButton({ workspace }: { workspace: ProjectWorkspace
       >
         {opener ? (
           <>
-            <OpenerIcon {...opener} />
+            <OpenerIcon {...opener} className="workspace-open-icon size-3.5" />
             <span className="workspace-open-name max-w-32 truncate">
               {openerDisplayName(opener)}
             </span>
@@ -116,7 +116,7 @@ export function OpenWorkspaceButton({ workspace }: { workspace: ProjectWorkspace
                 disabled={unavailable || pending}
                 onClick={() => void openDirectory(entry)}
               >
-                <OpenerIcon {...entry} />
+                <OpenerIcon {...entry} className="workspace-open-option-icon size-4" />
                 {openerDisplayName(entry)}
               </DropdownMenuItem>
             ))}

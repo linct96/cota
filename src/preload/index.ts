@@ -239,6 +239,7 @@ const api: DesktopAPI = {
   stopWorktreeSetup: (target) => ipcRenderer.invoke('worktree-setup:stop', target),
   workspacePath: (target) => ipcRenderer.invoke('workspace:path', target),
   listWorkspaceOpeners: () => ipcRenderer.invoke('workspace:openers'),
+  getWorkspaceOpenerIcons: (ids) => ipcRenderer.invoke('workspace:opener-icons', ids),
   openWorkspaceWith: (path, openerId) => ipcRenderer.invoke('workspace:open-with', path, openerId),
   removeWorkspace: (target) => ipcRenderer.invoke('workspace:remove', target),
   removeProject: (path) => ipcRenderer.invoke('project:remove', path),

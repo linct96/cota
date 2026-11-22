@@ -1,6 +1,7 @@
 import { useSourceControl } from '../source-control-store'
 import { gitFileKey } from '../../../../shared/source-control'
 import { unwrap } from '../../../../shared/contracts'
+import { preloadOpenerIcons } from '../../features/workspace/open-with/opener-icons'
 import type { StateCreator } from 'zustand'
 import type { WorkspaceState } from './types'
 
@@ -15,7 +16,10 @@ export const createPreferencesActions: StateCreator<
     async refreshWorkspaceOpeners() {
       const request = ++openersRequest
       const openers = unwrap(await window.desktop.listWorkspaceOpeners())
-      if (request === openersRequest) set({ workspaceOpeners: openers })
+      if (request === openersRequest) {
+        set({ workspaceOpeners: openers })
+        preloadOpenerIcons(openers)
+      }
     },
 
     async savePreferences(value) {

@@ -130,6 +130,7 @@ beforeEach(() => {
     startWorktreeSetup: vi.fn(),
     stopWorktreeSetup: vi.fn(),
     listWorkspaceOpeners: vi.fn().mockResolvedValue({ ok: true, value: [] }),
+    getWorkspaceOpenerIcons: vi.fn().mockResolvedValue({ ok: true, value: {} }),
     openWorkspaceWith: vi.fn().mockResolvedValue({ ok: true }),
     removeWorkspace: vi.fn().mockResolvedValue({ ok: true, value: true }),
     removeProject: vi.fn().mockResolvedValue({ ok: true, value: true }),

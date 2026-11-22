@@ -114,6 +114,7 @@ const mocks = vi.hoisted(() => {
     resolveShell: vi.fn().mockResolvedValue('/bin/bash'),
     openWorkspaceWith: vi.fn(),
     listWorkspaceOpeners: vi.fn(),
+    getWorkspaceOpenerIcons: vi.fn(),
     openPath: vi.fn(),
     openExternal: vi.fn(),
     remember: vi.fn(),
@@ -297,6 +298,9 @@ vi.mock('../../../src/main/git/source-control/service', () => ({
 vi.mock('../../../src/main/system/open-with', () => ({
   openWorkspaceWith: mocks.openWorkspaceWith,
   listWorkspaceOpeners: mocks.listWorkspaceOpeners,
+}))
+vi.mock('../../../src/main/system/open-with-icons', () => ({
+  getWorkspaceOpenerIcons: mocks.getWorkspaceOpenerIcons,
 }))
 vi.mock('../../../src/main/agents/cli/registry', () => ({
   detectAgents: mocks.detectAgents,
@@ -519,6 +523,7 @@ beforeEach(() => {
   mocks.forceStopHost.mockReset().mockResolvedValue(undefined)
   mocks.connectFailure = undefined
   mocks.openWorkspaceWith.mockResolvedValue(undefined)
+  mocks.getWorkspaceOpenerIcons.mockReset().mockResolvedValue({})
   mocks.openPath.mockResolvedValue('')
   mocks.openExternal.mockReset().mockResolvedValue(undefined)
   mocks.detectAgents.mockResolvedValue([

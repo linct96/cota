@@ -2,6 +2,7 @@ import { api } from './workspace.fixture'
 import { describe, expect, it, vi } from 'vitest'
 import type { Result } from '../../../src/shared/contracts'
 import { DEFAULT_CONFIG } from '../../../src/shared/contracts'
+import { workspaceOpenerIconKey } from '../../../src/shared/open-with'
 import { useWorkspace } from '../../../src/renderer/src/state/workspace'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { createTerminalRenderer } from '../../../src/renderer/src/features/terminal/lib/terminal-renderer'
@@ -95,6 +96,26 @@ describe('Workspace preferences', () => {
     } finally {
       renderer.dispose()
     }
+  })
+
+  it('retries missing opener icons on refresh and reuses resolved icons', async () => {
+    const opener = { id: 'editor', name: 'Editor', command: 'editor', arguments: '{path}' }
+    const list = vi.mocked(api.listWorkspaceOpeners)
+    const icons = vi.mocked(api.getWorkspaceOpenerIcons)
+    list
+      .mockResolvedValueOnce({ ok: true, value: [opener] })
+      .mockResolvedValueOnce({ ok: true, value: [opener] })
+      .mockResolvedValueOnce({ ok: true, value: [opener] })
+    icons.mockResolvedValueOnce({ ok: true, value: {} }).mockResolvedValueOnce({
+      ok: true,
+      value: { [workspaceOpenerIconKey(opener)]: 'data:image/png;base64,ZmFrZQ==' },
+    })
+    const refresh = useWorkspace.getState().refreshWorkspaceOpeners
+
+    for (let attempt = 0; attempt < 3; attempt++) await refresh()
+
+    expect(icons).toHaveBeenCalledTimes(2)
+    expect(icons).toHaveBeenLastCalledWith(['editor'])
   })
 
   it('preserves preferences after a failed save, allowing retry', async () => {

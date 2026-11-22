@@ -1,5 +1,23 @@
 import type { Preferences, WorkspaceOpener } from './contracts'
 
+export type WorkspaceOpenerIconInput = Pick<WorkspaceOpener, 'id' | 'command' | 'arguments'>
+
+export function isSystemFileManagerOpener(
+  opener: Pick<WorkspaceOpener, 'id' | 'command'>,
+): boolean {
+  const executable = opener.command
+    .split(/[\\/]/)
+    .pop()
+    ?.replace(/\.(exe|cmd|bat)$/i, '')
+  return opener.id === 'system-file-manager' || (opener.id === 'finder' && executable === 'open')
+}
+
+export function workspaceOpenerIconKey(opener: WorkspaceOpenerIconInput): string {
+  return isSystemFileManagerOpener(opener)
+    ? 'system-file-manager'
+    : `${opener.command}\0${opener.arguments}`
+}
+
 export const PRESET_OPENERS: WorkspaceOpener[] = [
   { id: 'vscode', name: 'VS Code', command: 'code', arguments: '{path}' },
   { id: 'zed', name: 'Zed', command: 'zed', arguments: '{path}' },
