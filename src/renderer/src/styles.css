@@ -74,6 +74,7 @@
   --color-chart-1: var(--chart-1);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
+  --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
@@ -93,10 +94,10 @@
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
-  --muted-hover: color-mix(in oklch, var(--muted), var(--foreground) 5%);
+  --muted-hover: color-mix(in oklab, var(--muted), var(--foreground) 5%);
   --muted-foreground: oklch(0.556 0 0);
   --accent: oklch(0.97 0 0);
-  --accent-hover: color-mix(in oklch, var(--accent), var(--foreground) 5%);
+  --accent-hover: color-mix(in oklab, var(--accent), var(--foreground) 5%);
   --terminal-tab-hover: color-mix(in oklab, var(--foreground) 6%, transparent);
   --terminal-pane-inactive-overlay: color-mix(in oklab, var(--muted-foreground) 3%, transparent);
   --terminal-pane-inactive-content-opacity: 0.8;
@@ -145,7 +146,7 @@
   --window-close-hover: #c42b1c;
   --window-close-foreground: #ffffff;
   --destructive: oklch(0.577 0.245 27.325);
-  --terminal-selection: color-mix(in oklch, var(--accent), var(--foreground) 15%);
+  --terminal-selection: color-mix(in oklab, var(--accent), var(--foreground) 15%);
   --terminal-selection-inactive: var(--muted);
   --terminal-black: var(--foreground);
   --terminal-red: #c42b1c;
@@ -164,6 +165,7 @@
   --terminal-bright-cyan: #06b6d4;
   --terminal-bright-white: #fafafa;
   font-size: 16px;
+  --card: var(--background);
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
@@ -1418,28 +1420,31 @@ button:not([data-slot='button']):focus-visible {
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.145 0 0);
+  /* 默认深色主题：石墨工作台 (Graphite Studio) */
+  --background: oklch(0.252 0 0);
+  --card: oklch(0.278 0 0);
   --app-muted-foreground: var(--muted-foreground);
-  --foreground: oklch(0.985 0 0);
-  --text-normal: oklch(0.87 0 0);
-  --text-subtle: oklch(0.627 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
+  --foreground: oklch(0.935 0 0);
+  --text-normal: oklch(0.845 0 0);
+  --text-subtle: oklch(0.635 0 0);
+  --card-foreground: oklch(0.935 0 0);
+  --popover: oklch(0.295 0 0);
+  --popover-foreground: oklch(0.935 0 0);
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --terminal-tab-hover: var(--accent);
-  --accent-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.312 0 0);
+  --secondary-foreground: oklch(0.935 0 0);
+  --muted: oklch(0.215 0 0);
+  --muted-foreground: oklch(0.715 0 0);
+  --accent: oklch(0.32 0 0);
+  --terminal-tab-hover: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --terminal-pane-inactive-overlay: color-mix(in oklab, var(--muted) 26%, transparent);
+  --accent-foreground: oklch(0.935 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --source-control-stat-added: #86efac;
-  --source-control-editor-background: #262626;
-  --source-control-diff-added: #178f3a33;
-  --source-control-diff-removed: #bc2b2b33;
+  --source-control-editor-background: #222222;
+  --source-control-diff-added: #2ea0432e;
+  --source-control-diff-removed: #f851492e;
   --titlebar-separator: var(--border);
   --terminal-black: #282c34;
   --terminal-red: #e06c75;
@@ -1457,22 +1462,22 @@ button:not([data-slot='button']):focus-visible {
   --file-icon-purple: #b89bcf;
   --file-icon-pink: #d1a1c2;
   --file-icon-red: #cf8f8f;
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: oklch(0.6 0 0);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar: oklch(0.236 0 0);
+  --sidebar-foreground: oklch(0.935 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-primary-foreground: oklch(0.935 0 0);
+  --sidebar-accent: oklch(0.31 0 0);
+  --sidebar-accent-foreground: oklch(0.935 0 0);
+  --sidebar-border: oklch(1 0 0 / 11%);
+  --sidebar-ring: oklch(0.6 0 0);
   --warning: #fbbf24;
   --success: #86efac;
   --dot-status-attention: #fbbf24;
@@ -1483,6 +1488,124 @@ button:not([data-slot='button']):focus-visible {
   --scrollbar-thumb-hover: rgba(180, 180, 185, 0.6);
   --scrollbar-thumb-active: rgba(180, 180, 185, 0.8);
   --overlay: rgba(0, 0, 0, 0.5);
+}
+
+/* 深色预设：冷岩板岩 (Slate Instrument) */
+.dark[data-dark-theme='slate'] {
+  --background: oklch(0.258 0.013 258);
+  --card: oklch(0.284 0.014 258);
+  --card-foreground: oklch(0.938 0.006 255);
+  --popover: oklch(0.302 0.015 258);
+  --popover-foreground: oklch(0.938 0.006 255);
+  --foreground: oklch(0.938 0.006 255);
+  --text-normal: oklch(0.848 0.01 255);
+  --text-subtle: oklch(0.64 0.014 255);
+  --secondary: oklch(0.318 0.015 258);
+  --secondary-foreground: oklch(0.938 0.006 255);
+  --muted: oklch(0.222 0.012 260);
+  --muted-foreground: oklch(0.72 0.014 255);
+  --accent: oklch(0.328 0.016 258);
+  --accent-foreground: oklch(0.938 0.006 255);
+  --source-control-editor-background: #20242a;
+  --sidebar: oklch(0.242 0.013 259);
+  --sidebar-foreground: oklch(0.938 0.006 255);
+  --sidebar-accent: oklch(0.318 0.016 258);
+  --sidebar-accent-foreground: oklch(0.938 0.006 255);
+  --ring: oklch(0.61 0.014 258);
+  --sidebar-ring: oklch(0.61 0.014 258);
+}
+
+/* 深色预设：暖炭陶灰 (Warm Charcoal) */
+.dark[data-dark-theme='warm'] {
+  --background: oklch(0.262 0.008 65);
+  --card: oklch(0.288 0.009 65);
+  --card-foreground: oklch(0.935 0.008 75);
+  --popover: oklch(0.305 0.009 65);
+  --popover-foreground: oklch(0.935 0.008 75);
+  --foreground: oklch(0.935 0.008 75);
+  --text-normal: oklch(0.848 0.009 70);
+  --text-subtle: oklch(0.642 0.009 65);
+  --secondary: oklch(0.322 0.01 65);
+  --secondary-foreground: oklch(0.935 0.008 75);
+  --muted: oklch(0.225 0.008 65);
+  --muted-foreground: oklch(0.722 0.01 65);
+  --accent: oklch(0.332 0.01 65);
+  --accent-foreground: oklch(0.935 0.008 75);
+  --source-control-editor-background: #272421;
+  --sidebar: oklch(0.246 0.008 65);
+  --sidebar-foreground: oklch(0.935 0.008 75);
+  --sidebar-accent: oklch(0.32 0.01 65);
+  --sidebar-accent-foreground: oklch(0.935 0.008 75);
+  --ring: oklch(0.61 0.01 65);
+  --sidebar-ring: oklch(0.61 0.01 65);
+}
+
+/* 浅色预设：冰岩冷灰 (Slate Ice) */
+.light[data-light-theme='slate'] {
+  --background: oklch(0.988 0.006 248);
+  --card: oklch(0.996 0.003 248);
+  --card-foreground: oklch(0.185 0.024 250);
+  --popover: oklch(0.998 0.002 248);
+  --popover-foreground: oklch(0.185 0.024 250);
+  --foreground: oklch(0.185 0.024 250);
+  --text-normal: oklch(0.355 0.022 250);
+  --text-subtle: oklch(0.555 0.018 250);
+  --primary: oklch(0.245 0.032 250);
+  --primary-foreground: oklch(0.988 0.005 248);
+  --secondary: oklch(0.936 0.016 248);
+  --secondary-foreground: oklch(0.22 0.026 250);
+  --muted: oklch(0.938 0.016 248);
+  --muted-foreground: oklch(0.515 0.02 250);
+  --app-muted-foreground: oklch(0.465 0.02 250);
+  --accent: oklch(0.908 0.022 248);
+  --accent-foreground: oklch(0.205 0.026 250);
+  --source-control-editor-background: #f8fcff;
+  --border: oklch(0.878 0.016 248);
+  --titlebar-separator: var(--border);
+  --input: oklch(0.868 0.018 248);
+  --ring: oklch(0.62 0.026 248);
+  --sidebar: oklch(0.964 0.011 248);
+  --sidebar-foreground: oklch(0.185 0.024 250);
+  --sidebar-primary: oklch(0.245 0.032 250);
+  --sidebar-primary-foreground: oklch(0.988 0.005 248);
+  --sidebar-accent: oklch(0.916 0.02 248);
+  --sidebar-accent-foreground: oklch(0.205 0.026 250);
+  --sidebar-border: oklch(0.878 0.016 248);
+  --sidebar-ring: oklch(0.62 0.026 248);
+}
+
+/* 浅色预设：暖陶米纸 (Warm Paper) */
+.light[data-light-theme='warm'] {
+  --background: oklch(0.984 0.006 78);
+  --card: oklch(0.994 0.004 80);
+  --card-foreground: oklch(0.205 0.012 58);
+  --popover: oklch(0.996 0.004 80);
+  --popover-foreground: oklch(0.205 0.012 58);
+  --foreground: oklch(0.205 0.012 58);
+  --text-normal: oklch(0.375 0.013 62);
+  --text-subtle: oklch(0.575 0.012 68);
+  --primary: oklch(0.255 0.016 58);
+  --primary-foreground: oklch(0.985 0.006 78);
+  --secondary: oklch(0.942 0.01 72);
+  --secondary-foreground: oklch(0.235 0.014 60);
+  --muted: oklch(0.945 0.009 72);
+  --muted-foreground: oklch(0.535 0.013 66);
+  --app-muted-foreground: oklch(0.485 0.013 64);
+  --accent: oklch(0.92 0.013 70);
+  --accent-foreground: oklch(0.22 0.014 60);
+  --source-control-editor-background: #fcf9f5;
+  --border: oklch(0.885 0.012 72);
+  --titlebar-separator: var(--border);
+  --input: oklch(0.875 0.013 72);
+  --ring: oklch(0.64 0.015 68);
+  --sidebar: oklch(0.966 0.007 75);
+  --sidebar-foreground: oklch(0.205 0.012 58);
+  --sidebar-primary: oklch(0.255 0.016 58);
+  --sidebar-primary-foreground: oklch(0.985 0.006 78);
+  --sidebar-accent: oklch(0.928 0.012 71);
+  --sidebar-accent-foreground: oklch(0.22 0.014 60);
+  --sidebar-border: oklch(0.885 0.012 72);
+  --sidebar-ring: oklch(0.64 0.015 68);
 }
 
 @layer base {

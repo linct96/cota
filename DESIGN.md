@@ -131,8 +131,8 @@ Cota 明确拒绝霓虹渐变、AI 发光边框、大面积毛玻璃弥散阴影
 **Key Characteristics:**
 
 - 基于 `shadcn/ui`（`style: "base-mira"`, `baseColor: "neutral"`），在 `src/renderer/src/styles.css` 中保持 1:1 原生 CSS 变量命名对齐。
-- 采用“外框套内嵌画布（Frame-in-Frame）”桌面壳体结构：沉降式外框底座（`bg-muted`：亮色 `oklch(0.97 0 0)` / 暗色 `oklch(0.269 0 0)`）包裹左上大圆角（`18px`）主画布（`bg-background`）。
-- 零色相 OKLCH 中性灰阶基底（`oklch(L 0 0)`），配合带业务域前缀的语义状态色（`--dot-status-*`、`--source-control-*`、`--file-icon-*`）。
+- 采用“外框套内嵌画布（Frame-in-Frame）”桌面壳体结构：沉降式外框底座（`bg-muted`：亮色 `oklch(0.97 0 0)` / 默认暗色 `oklch(0.215 0 0)`）包裹左上大圆角（`18px`）主画布（`bg-background`：亮色 `oklch(1 0 0)` / 默认暗色 `oklch(0.252 0 0)`）。
+- 零色相 OKLCH 中性灰阶基底（`oklch(L 0 0)`）作为默认方案（`graphite` 石墨工作台），并在外观设置中提供 `slate`（冷岩板岩）和 `warm`（暖炭陶灰）两套额外的深色预设，配合带业务域前缀的语义状态色（`--dot-status-*`、`--source-control-*`、`--file-icon-*`）。
 - 仪器级紧凑信息密度：标准按钮、输入框与树列表行高统一为 `28px`，核心界面字号 `12px`，所有动态数字强制启用 `tabular-nums` 等宽对齐。
 - 悬停/聚焦渐进式披露次级操作按钮，并对非聚焦分屏终端施加 `0.8` 透明度降噪（`--terminal-pane-inactive-content-opacity`）。
 
@@ -153,16 +153,19 @@ Cota 在 `src/renderer/src/styles.css` 中采用双层色彩架构：**第一层
 
 ### Neutral
 
-- **`background`**（亮色 `oklch(1 0 0)` / 暗色 `oklch(0.145 0 0)`）：内嵌主工作区画布（`--surface-canvas`）、卡片、Monaco Diff 编辑器与右侧工具面板背景。
-- **`muted`** 与 **`secondary`**（亮色 `oklch(0.97 0 0)` / 暗色 `oklch(0.269 0 0)`）：外层窗口底座、`44px` 顶部状态栏、`48px` 左侧主导航栏及次要按钮填充色。
-- **`accent`**（亮色 `oklch(0.97 0 0)` / 暗色 `oklch(0.269 0 0)`）与 **`accent-foreground`**（亮色 `oklch(0.205 0 0)` / 暗色 `oklch(0.985 0 0)`）：文件树、Git 变更列表与分支选择器的选中/高亮行背景。
-- **`sidebar`**（亮色 `oklch(0.985 0 0)` / 暗色 `oklch(0.205 0 0)`）与 **`sidebar-accent`**（亮色 `oklch(0.97 0 0)` / 暗色 `oklch(0.269 0 0)`）：左侧项目与 Worktree 侧栏表面及激活/悬停高亮色。
-- **`foreground`**（亮色 `oklch(0.145 0 0)` / 暗色 `oklch(0.985 0 0)`）：最高对比度主文本色，用于当前活动标签、弹窗标题及聚焦列表项。
-- **`text-normal`**（亮色 `oklch(0.371 0 0)` / 暗色 `oklch(0.87 0 0)`）：业务扩展正文色，用于文件树条目、Diff 路径与常规说明文本。
-- **`app-muted-foreground`**（亮色 `oklch(0.488 0 0)` / 暗色复用 `var(--muted-foreground)` `oklch(0.708 0 0)`）：业务扩展次级前景色，用于静息态导航图标、非活动工作区条目及统计数字（在亮色模式下比 `base-mira` 默认的 `muted-foreground` `oklch(0.556 0 0)` 略深，以保证小尺寸图标清晰度）。
-- **`text-subtle`**（亮色 `oklch(0.535 0 0)` / 暗色 `oklch(0.627 0 0)`）：弱化文本色，用于 `.gitignore` 忽略的文件名（配合斜体显示）。
-- **`border`**（亮色 `oklch(0.922 0 0)` / 暗色 `oklch(1 0 0 / 10%)`）与 **`input`**（亮色 `oklch(0.922 0 0)` / 暗色 `oklch(1 0 0 / 15%)`）：`1px` 面板结构分割线与表单输入框描边。
-- **`ring`**（亮色 `oklch(0.708 0 0)` / 暗色 `oklch(0.556 0 0)`）：键盘焦点环与面板拖拽分割线激活态指示色。
+- **`background`**（亮色 `oklch(1 0 0)` / 默认暗色 `oklch(0.252 0 0)`）：内嵌主工作区画布（`--surface-canvas`）、Monaco Diff 编辑器与右侧工具面板背景。
+- **`card`**（亮色 `var(--background)` / 默认暗色 `oklch(0.278 0 0)`）：分屏终端头部与全量变更触发条表面。
+- **`muted`**（亮色 `oklch(0.97 0 0)` / 默认暗色 `oklch(0.215 0 0)`）：沉降式外层窗口底座、`44px` 顶部状态栏与 `48px` 左侧主导航栏填充色，始终深于主画布以维持 Frame-in-Frame 空间层级。
+- **`secondary`**（亮色 `oklch(0.97 0 0)` / 默认暗色 `oklch(0.312 0 0)`）：次要按钮与胶囊徽章填充色。
+- **`accent`**（亮色 `oklch(0.97 0 0)` / 默认暗色 `oklch(0.32 0 0)`）与 **`accent-foreground`**（亮色 `oklch(0.205 0 0)` / 默认暗色 `oklch(0.935 0 0)`）：文件树、Git 变更列表与分支选择器的选中/高亮行背景。
+- **`sidebar`**（亮色 `oklch(0.985 0 0)` / 默认暗色 `oklch(0.236 0 0)`）与 **`sidebar-accent`**（亮色 `oklch(0.97 0 0)` / 默认暗色 `oklch(0.31 0 0)`）：左侧项目与 Worktree 侧栏表面及激活/悬停高亮色。
+- **`foreground`**（亮色 `oklch(0.145 0 0)` / 默认暗色 `oklch(0.935 0 0)`）：高对比度主文本色，用于当前活动标签、弹窗标题及聚焦列表项。
+- **`text-normal`**（亮色 `oklch(0.371 0 0)` / 默认暗色 `oklch(0.845 0 0)`）：业务扩展正文色，用于文件树条目、Diff 路径与常规说明文本。
+- **`app-muted-foreground`**（亮色 `oklch(0.488 0 0)` / 默认暗色复用 `var(--muted-foreground)` `oklch(0.715 0 0)`）：业务扩展次级前景色，用于静息态导航图标、非活动工作区条目及统计数字（在亮色模式下比 `base-mira` 默认的 `muted-foreground` `oklch(0.556 0 0)` 略深，以保证小尺寸图标清晰度）。
+- **`text-subtle`**（亮色 `oklch(0.535 0 0)` / 默认暗色 `oklch(0.635 0 0)`）：弱化文本色，用于 `.gitignore` 忽略的文件名（配合斜体显示）。
+- **`border`**（亮色 `oklch(0.922 0 0)` / 默认暗色 `oklch(1 0 0 / 11%)`）与 **`input`**（亮色 `oklch(0.922 0 0)` / 默认暗色 `oklch(1 0 0 / 16%)`）：`1px` 面板结构分割线与表单输入框描边。
+- **`ring`**（亮色 `oklch(0.708 0 0)` / 默认暗色 `oklch(0.6 0 0)`）：键盘焦点环与面板拖拽分割线激活态指示色。
+- **内置深色主题预设（`html.dark[data-dark-theme]`）**：默认 `graphite`（石墨工作台，零色相中性灰），另有 `slate`（冷岩板岩）和 `warm`（暖炭陶灰）两套深色预设，可在「外观」设置切换。
 
 ### Named Rules
 
@@ -170,7 +173,7 @@ Cota 在 `src/renderer/src/styles.css` 中采用双层色彩架构：**第一层
 
 **The Scoped Token Naming Rule.** 所有新增业务自定义 CSS 变量必须遵循 `<domain>-<element>-<role/state>`（kebab-case）命名规范——如 `--dot-status-*`、`--source-control-*`、`--terminal-*`、`--file-icon-*`、`--window-*`——统一放置在 `src/renderer/src/styles.css` 的业务扩展区块中，并在需要 Tailwind 工具类时注册到 `@theme inline`。
 
-**The Dynamic Mixture Rule.** 悬停与叠加表面统一通过 `color-mix(in oklab/oklch, ...)` 基于 `var(--foreground)` 或 `var(--input)` 动态混合生成（如 `--muted-hover`、`--accent-hover`、`--background-hover`、`--terminal-tab-hover`），避免硬编码固定色阶，确保亮色、暗色及用户自定义主题下对比度自动适配。
+**The Dynamic Mixture Rule.** 悬停与叠加表面统一通过 `color-mix(in oklab, ...)` 基于 `var(--foreground)` 或 `var(--input)` 动态混合生成（如 `--muted-hover`、`--accent-hover`、`--background-hover`、`--terminal-tab-hover`），避免硬编码固定色阶与 `in oklch` 中性色偏色问题，确保亮色、暗色及用户自定义主题下对比度自动适配。
 
 **The Signal-Only Chroma Rule.** 高饱和色彩仅限用于运行态信号：Agent 状态点（`--dot-status-*`）、Git Diff 增删统计（`--source-control-*`）、校验告警（`--destructive`、`--warning`、`--success`）及文件类型图标（`--file-icon-*`）。
 

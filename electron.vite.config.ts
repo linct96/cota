@@ -22,7 +22,12 @@ export default defineConfig({
       },
     },
   },
-  preload: {},
+  preload: {
+    build: {
+      // Sandboxed preload scripts cannot require dependencies from node_modules.
+      externalizeDeps: false,
+    },
+  },
   renderer: {
     resolve: {
       alias: {

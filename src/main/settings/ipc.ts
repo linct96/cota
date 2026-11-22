@@ -1,4 +1,5 @@
 import { clipboard, nativeTheme } from 'electron'
+import type { DarkThemePreset, LightThemePreset } from '../../shared/interface-colors'
 import type { ConfigStore } from './config-store'
 import type { IpcHandler } from '../app/ipc'
 import type { HostClient } from '../host/host-client'
@@ -15,7 +16,10 @@ export function registerSettingsIPC(deps: {
   agentSleep: AgentSleepPrevention
   fileWatches: FileExplorerWatches
   usageScheduler: AccountUsageScheduler
-  updateWindowBackground: () => void
+  updateWindowBackground: (themes?: {
+    lightTheme?: LightThemePreset
+    darkTheme?: DarkThemePreset
+  }) => void
   updateMenu: () => void
 }): void {
   const { handle, config, manager, agentSleep, fileWatches } = deps
@@ -28,7 +32,7 @@ export function registerSettingsIPC(deps: {
     deps.usageScheduler.configure(next.usageRefresh)
     agentSleep.setEnabled(next.preventSleep)
     nativeTheme.themeSource = next.theme
-    deps.updateWindowBackground()
+    deps.updateWindowBackground({ lightTheme: next.lightTheme, darkTheme: next.darkTheme })
     deps.updateMenu()
     if (JSON.stringify(previous.fileExplorer) !== JSON.stringify(next.fileExplorer))
       fileWatches.close()

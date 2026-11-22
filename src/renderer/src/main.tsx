@@ -20,6 +20,8 @@ const updateTheme = () => {
     state.ready
       ? state.preferences.interfaceColors
       : window.desktop.initialAppearance.interfaceColors,
+    state.ready ? state.preferences.darkTheme : window.desktop.initialAppearance.darkTheme,
+    state.ready ? state.preferences.lightTheme : window.desktop.initialAppearance.lightTheme,
   )
 }
 updateTheme()
@@ -28,6 +30,8 @@ const stopTheme = useWorkspace.subscribe((state, previous) => {
   if (
     state.ready !== previous.ready ||
     state.preferences.theme !== previous.preferences.theme ||
+    state.preferences.lightTheme !== previous.preferences.lightTheme ||
+    state.preferences.darkTheme !== previous.preferences.darkTheme ||
     state.preferences.interfaceColors !== previous.preferences.interfaceColors
   )
     updateTheme()

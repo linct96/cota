@@ -1,6 +1,11 @@
 import { BrowserWindow, app, ipcMain, nativeTheme } from 'electron'
 import { join } from 'node:path'
 import type { Preferences } from '../../shared/contracts'
+import {
+  darkThemeWindowBackground,
+  lightThemeWindowBackground,
+} from '../../shared/interface-colors'
+import type { DarkThemePreset, LightThemePreset } from '../../shared/interface-colors'
 import { isTerminalMenuShortcut } from '../../shared/shortcuts'
 import type { ShortcutBindings } from '../../shared/shortcuts'
 import type { IpcHandler, TrustedIPC } from './ipc'
@@ -13,7 +18,12 @@ export function createAppWindow(options: {
   rendererUnavailable: () => void
 }) {
   const { appName, preferences, lifecycle } = options
-  const background = () => (nativeTheme.shouldUseDarkColors ? '#171717' : '#f0f0f0')
+  let currentLightTheme: LightThemePreset = preferences.lightTheme
+  let currentDarkTheme: DarkThemePreset = preferences.darkTheme
+  const background = () =>
+    nativeTheme.shouldUseDarkColors
+      ? darkThemeWindowBackground(currentDarkTheme)
+      : lightThemeWindowBackground(currentLightTheme)
   const window = new BrowserWindow({
     width: 1180,
     height: 780,
@@ -34,6 +44,8 @@ export function createAppWindow(options: {
       additionalArguments: [
         `--cota-home-directory=${encodeURIComponent(app.getPath('home'))}`,
         `--cota-theme=${preferences.theme}`,
+        `--cota-light-theme=${preferences.lightTheme}`,
+        `--cota-dark-theme=${preferences.darkTheme}`,
         `--cota-interface-colors=${JSON.stringify(preferences.interfaceColors)}`,
       ],
       preload: join(__dirname, '../preload/index.js'),
@@ -97,10 +109,15 @@ export function createAppWindow(options: {
   contents.on('render-process-gone', rendererUnavailable)
   contents.on('destroyed', rendererUnavailable)
   window.once('ready-to-show', () => window.show())
-  const updateBackground = () => {
+  const updateBackground = (themes?: {
+    lightTheme?: LightThemePreset
+    darkTheme?: DarkThemePreset
+  }) => {
+    if (themes?.lightTheme) currentLightTheme = themes.lightTheme
+    if (themes?.darkTheme) currentDarkTheme = themes.darkTheme
     if (!window.isDestroyed()) window.setBackgroundColor(background())
   }
-  nativeTheme.on('updated', updateBackground)
+  nativeTheme.on('updated', () => updateBackground())
 
   return {
     window,

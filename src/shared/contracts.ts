@@ -7,8 +7,12 @@ import { DEFAULT_TERMINAL_APPEARANCE } from './terminal-appearance'
 import type { TerminalAppearance } from './terminal-appearance'
 import type { ShortcutBindings } from './shortcuts'
 import type { NotificationSound } from './notification-sounds'
-import { DEFAULT_INTERFACE_COLORS } from './interface-colors'
-import type { InterfaceColors } from './interface-colors'
+import {
+  DEFAULT_DARK_THEME,
+  DEFAULT_INTERFACE_COLORS,
+  DEFAULT_LIGHT_THEME,
+} from './interface-colors'
+import type { DarkThemePreset, InterfaceColors, LightThemePreset } from './interface-colors'
 import type {
   GitCompareRequest,
   GitComparison,
@@ -69,6 +73,8 @@ export interface FileExplorerPreferences {
 
 export interface Preferences {
   theme: ThemePreference
+  lightTheme: LightThemePreset
+  darkTheme: DarkThemePreset
   notificationsEnabled: boolean
   notificationSound: NotificationSound
   turnCompleteNotification: TurnCompleteNotification
@@ -476,6 +482,8 @@ export interface DesktopAPI {
   }
   readonly initialAppearance: {
     theme: ThemePreference
+    lightTheme?: LightThemePreset
+    darkTheme?: DarkThemePreset
     interfaceColors?: InterfaceColors
   }
   readClipboard: () => Promise<Result<string>>
@@ -633,6 +641,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   worktreeRecords: [],
   preferences: {
     theme: 'system',
+    lightTheme: DEFAULT_LIGHT_THEME,
+    darkTheme: DEFAULT_DARK_THEME,
     notificationsEnabled: true,
     notificationSound: 'system',
     turnCompleteNotification: 'unfocused',

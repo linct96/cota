@@ -13,11 +13,26 @@ import type {
 } from '../shared/contracts'
 import type { AgentCliCache, AgentCliInstallEvent } from '../shared/agent-cli'
 import type { AccountOAuthProgress, AccountUsageRefreshStatus } from '../shared/accounts'
+import { darkThemePresetSchema, lightThemePresetSchema } from '../shared/interface-colors'
 
 function initialTheme(): DesktopAPI['initialAppearance']['theme'] {
   if (process.argv.includes('--cota-theme=dark')) return 'dark'
   if (process.argv.includes('--cota-theme=light')) return 'light'
   return 'system'
+}
+
+function initialLightTheme(): DesktopAPI['initialAppearance']['lightTheme'] {
+  const argument = process.argv.find((value) => value.startsWith('--cota-light-theme='))
+  if (!argument) return undefined
+  const parsed = lightThemePresetSchema.safeParse(argument.slice('--cota-light-theme='.length))
+  return parsed.success ? parsed.data : undefined
+}
+
+function initialDarkTheme(): DesktopAPI['initialAppearance']['darkTheme'] {
+  const argument = process.argv.find((value) => value.startsWith('--cota-dark-theme='))
+  if (!argument) return undefined
+  const parsed = darkThemePresetSchema.safeParse(argument.slice('--cota-dark-theme='.length))
+  return parsed.success ? parsed.data : undefined
 }
 
 function initialInterfaceColors(): DesktopAPI['initialAppearance']['interfaceColors'] {
@@ -40,6 +55,8 @@ const api: DesktopAPI = {
   },
   initialAppearance: {
     theme: initialTheme(),
+    lightTheme: initialLightTheme(),
+    darkTheme: initialDarkTheme(),
     interfaceColors: initialInterfaceColors(),
   },
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),

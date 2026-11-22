@@ -9,7 +9,14 @@ import {
   terminalAppearanceSchema,
 } from '../../shared/terminal-appearance'
 import { validateShortcutBindings } from '../../shared/shortcuts'
-import { DEFAULT_INTERFACE_COLORS, interfaceColorsSchema } from '../../shared/interface-colors'
+import {
+  DEFAULT_DARK_THEME,
+  DEFAULT_INTERFACE_COLORS,
+  DEFAULT_LIGHT_THEME,
+  darkThemePresetSchema,
+  interfaceColorsSchema,
+  lightThemePresetSchema,
+} from '../../shared/interface-colors'
 import { absolutePath } from './paths'
 import { savedQuickCommands, workspaceOpeners } from './commands'
 
@@ -57,6 +64,8 @@ export function preferences(value: unknown): Preferences {
   if (!value || typeof value !== 'object') throw new Error('设置格式无效。')
   const {
     theme = 'system',
+    lightTheme = DEFAULT_LIGHT_THEME,
+    darkTheme = DEFAULT_DARK_THEME,
     notificationsEnabled = true,
     notificationSound = 'system',
     turnCompleteNotification = 'unfocused',
@@ -79,6 +88,13 @@ export function preferences(value: unknown): Preferences {
     commitMessagePrompt = '',
   } = value as Record<keyof Preferences, unknown>
   if (theme !== 'system' && theme !== 'light' && theme !== 'dark') throw new Error('主题选项无效。')
+  // Removed presets fall back to the default base preset without invalidating saved configs.
+  const normalizedLightTheme = lightTheme === 'dimmed' ? DEFAULT_LIGHT_THEME : lightTheme
+  const normalizedDarkTheme = darkTheme === 'dimmed' ? DEFAULT_DARK_THEME : darkTheme
+  const parsedLightTheme = lightThemePresetSchema.safeParse(normalizedLightTheme)
+  if (!parsedLightTheme.success) throw new Error('浅色主题选项无效。')
+  const parsedDarkTheme = darkThemePresetSchema.safeParse(normalizedDarkTheme)
+  if (!parsedDarkTheme.success) throw new Error('深色主题选项无效。')
   if (fileIconTheme !== 'default' && fileIconTheme !== 'material')
     throw new Error('文件图标主题选项无效。')
   if (typeof preventSleep !== 'boolean') throw new Error('防休眠选项无效。')
@@ -138,6 +154,8 @@ export function preferences(value: unknown): Preferences {
     appearance.themeLight = appearance.themeDark
   return {
     theme,
+    lightTheme: parsedLightTheme.data,
+    darkTheme: parsedDarkTheme.data,
     notificationsEnabled,
     notificationSound: sound,
     turnCompleteNotification,
