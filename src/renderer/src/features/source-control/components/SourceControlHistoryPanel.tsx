@@ -9,15 +9,21 @@ export function SourceControlHistoryPanel({
   workspace: ProjectWorkspace
   active: boolean
 }) {
-  const head = useSourceControl(
-    (state) => (state.sessions[workspace.id] || EMPTY_SOURCE_CONTROL).status?.head,
+  const status = useSourceControl(
+    (state) => (state.sessions[workspace.id] || EMPTY_SOURCE_CONTROL).status,
   )
   return (
     <section
       className="source-control-history-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       aria-label="提交历史"
     >
-      <CommitHistoryContent workspace={workspace} active={active} head={head} />
+      <CommitHistoryContent
+        workspace={workspace}
+        active={active}
+        head={status?.head}
+        branch={status?.branch}
+        showToolbar
+      />
     </section>
   )
 }

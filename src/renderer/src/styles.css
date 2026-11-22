@@ -710,7 +710,9 @@ body:has(
   .account-quota-time-marker,
   .terminal-tab-status,
   .workspace-tab-actions-overlay::before,
-  .ui-resizable-handle::before {
+  .ui-resizable-handle::before,
+  .source-control-history-commit,
+  .source-control-history-commit-actions {
     transition: none;
   }
 }
@@ -1009,6 +1011,79 @@ button:not([data-slot='button']):focus-visible {
     transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
+.source-control-history-commit {
+  --history-commit-bg: var(--background);
+  border-radius: var(--radius-md);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
+  transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.source-control-history-commit:is(:hover, :focus-within) {
+  --history-commit-bg: color-mix(in oklab, var(--input) 50%, var(--background));
+  background-color: var(--history-commit-bg);
+}
+.source-control-history-commit-trigger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+}
+.source-control-history-commit-trigger:focus-visible {
+  outline: none;
+}
+.source-control-history-commit-trigger:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.source-control-history-commit-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.source-control-history-commit:is(:hover, :focus-within) .source-control-history-commit-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .source-control-history-commit-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.source-control-history-rail::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background-color: var(--border);
+}
+.source-control-history-commit:first-child .source-control-history-rail::before {
+  top: 15px;
+}
+.source-control-history-commit:last-child .source-control-history-rail::before {
+  bottom: calc(100% - 15px);
+}
+.source-control-history-commit:only-child .source-control-history-rail::before {
+  display: none;
+}
+.source-control-history-node,
+.source-control-history-node-merge {
+  background-color: var(--history-commit-bg);
+}
+.source-control-history-node[data-head='true'] {
+  background-color: var(--primary);
+  border-color: var(--primary);
+  box-shadow:
+    0 0 0 2px var(--history-commit-bg),
+    0 0 0 3.5px color-mix(in oklab, var(--primary) 35%, transparent);
+}
+.source-control-history-node-merge[data-head='true'] {
+  color: var(--foreground);
+}
 .source-control-branch-option-row:is(:hover, :focus-within, :has([data-highlighted])) {
   background: var(--accent);
   color: var(--accent-foreground);
@@ -1197,6 +1272,9 @@ button:not([data-slot='button']):focus-visible {
 .file-explorer-entry-name,
 .source-file-explorer-name,
 .source-control-review-path,
+.source-control-history-commit-trigger,
+.source-control-history-branch-name,
+.source-control-commit-subject,
 .file-preview-path,
 .project-folder-name,
 .project-group-name,

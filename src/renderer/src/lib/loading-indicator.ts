@@ -1,4 +1,12 @@
-export function createLoadingIndicator(onChange: (visible: boolean) => void) {
+export interface LoadingIndicatorOptions {
+  delay?: number
+  minDuration?: number
+}
+
+export function createLoadingIndicator(
+  onChange: (visible: boolean) => void,
+  { delay = 200, minDuration = 300 }: LoadingIndicatorOptions = {},
+) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let completionTimer: ReturnType<typeof setTimeout> | undefined
   let visible = false
@@ -13,13 +21,21 @@ export function createLoadingIndicator(onChange: (visible: boolean) => void) {
     update(pending: boolean) {
       clearTimeout(completionTimer)
       if (pending) {
-        if (!visible && timer === undefined) {
+        if (delay <= 0) {
+          clearTimeout(timer)
+          timer = undefined
+          shownAt = performance.now()
+          if (!visible) {
+            visible = true
+            onChange(true)
+          }
+        } else if (!visible && timer === undefined) {
           timer = setTimeout(() => {
             timer = undefined
             visible = true
             shownAt = performance.now()
             onChange(true)
-          }, 200)
+          }, delay)
         }
       } else {
         // Keep one clock when a read hands off to a Suspense fallback in the same turn.
@@ -32,7 +48,7 @@ export function createLoadingIndicator(onChange: (visible: boolean) => void) {
               onChange(false)
             }
           },
-          visible ? Math.max(0, 300 - (performance.now() - shownAt)) : 0,
+          visible ? Math.max(0, minDuration - (performance.now() - shownAt)) : 0,
         )
       }
     },
