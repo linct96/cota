@@ -222,6 +222,7 @@ vi.mock('electron', () => ({
       mocks.ipcEvents.set(channel, listener),
   },
   nativeTheme: { on: vi.fn() },
+  systemPreferences: { registerDefaults: vi.fn() },
   powerMonitor: { on: vi.fn() },
   powerSaveBlocker: {
     start: mocks.startBlocker,
