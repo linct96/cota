@@ -1,7 +1,13 @@
 import type { CodeHostingAPI, HostingFailure, PendingHostedReview } from './code-hosting'
 import type { WorktreeSetupConfig, WorktreeSetupSnapshot } from './worktree-setup'
 import type { WorkspacePortSnapshot } from './workspace-ports'
-import type { FileAction, FileEntry, FilePreview, FileWatchEvent } from './file-explorer'
+import type {
+  FileAction,
+  FileActionResult,
+  FileEntry,
+  FilePreview,
+  FileWatchEvent,
+} from './file-explorer'
 import type { CommitMessageRequest, CommitMessageResult } from './commit-message'
 import { DEFAULT_TERMINAL_APPEARANCE } from './terminal-appearance'
 import type { TerminalAppearance } from './terminal-appearance'
@@ -534,7 +540,11 @@ export interface DesktopAPI {
   listWorktrees: (path: string) => Promise<Result<GitWorktreeInfo[]>>
   listFiles: (target: WorkspaceTarget, path: string) => Promise<Result<FileEntry[]>>
   readFile: (target: WorkspaceTarget, path: string) => Promise<Result<FilePreview>>
-  fileAction: (target: WorkspaceTarget, path: string, action: FileAction) => Promise<Result<void>>
+  fileAction: (
+    target: WorkspaceTarget,
+    path: string,
+    action: FileAction,
+  ) => Promise<Result<FileActionResult>>
   watchFiles: (
     target: WorkspaceTarget,
     paths: string[],

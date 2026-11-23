@@ -10,6 +10,9 @@ import {
 } from './ipc.fixture'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 describe('renderer confirmation IPC', () => {
   const quit = () => mocks.appEvents.get('before-quit')!({ preventDefault: vi.fn() })
@@ -40,6 +43,70 @@ describe('renderer confirmation IPC', () => {
     }
     await mocks.handlers.get('app:bootstrap')!(event)
   })
+
+  it.each(['cancel', 'replace', 'trash', 'failure'])(
+    'only moves the confirmed, unchanged item to the trash (%s)',
+    async (scenario) => {
+      const cwd = await realpath(await mkdtemp(join(tmpdir(), 'cota-trash-')))
+      const location = join(cwd, 'folder')
+      const previousRecords = mocks.config.worktreeRecords
+      const otherProject = join(cwd, 'another-project')
+      const records = [
+        [cwd, location],
+        [cwd, join(location, 'nested')],
+        [otherProject, join(location, 'other-nested')],
+        [join(cwd, 'unrelated'), `${location}-sibling`],
+      ].map(([projectPath, worktreePath]) => ({
+        id: randomUUID(),
+        projectPath,
+        path: worktreePath,
+        repoCommonDir: join(projectPath, '.git'),
+        repoId: 'fixture',
+        origin: 'linked' as const,
+        registeredAt: new Date().toISOString(),
+      }))
+      mocks.config.worktreeRecords = records
+      try {
+        await mkdir(location)
+        const trash = (name: string) =>
+          mocks.handlers.get('files:action')!(event, { ...target, projectPath: cwd }, name, 'trash')
+        for (const name of ['', '.git', '../outside']) {
+          expect(await trash(name)).toMatchObject({ ok: false })
+        }
+        expect(mocks.contents.send).not.toHaveBeenCalledWith('app:confirm', expect.anything())
+        const pending = trash('folder')
+        const request = await prompt()
+        expect(request).toMatchObject({ description: expect.stringContaining(location) })
+        expect(mocks.trashItem).not.toHaveBeenCalled()
+        if (scenario === 'replace') {
+          await rename(location, join(cwd, 'original'))
+          await mkdir(location)
+        }
+        if (scenario === 'failure')
+          mocks.trashItem.mockRejectedValueOnce(new Error('not supported'))
+        await reply(request.id, scenario !== 'cancel')
+        const result = await pending
+        if (scenario === 'trash' || scenario === 'failure') {
+          expect(mocks.trashItem).toHaveBeenCalledExactlyOnceWith(location)
+          expect(result).toMatchObject(
+            scenario === 'trash'
+              ? { ok: true, value: { worktreeProjects: [cwd, otherProject] } }
+              : { ok: false, error: expect.stringContaining('not supported') },
+          )
+        } else {
+          expect(mocks.trashItem).not.toHaveBeenCalled()
+          expect(result).toMatchObject(
+            scenario === 'cancel' ? { ok: true, value: null } : { ok: false },
+          )
+        }
+        expect(mocks.config.worktreeRecords).toEqual(records)
+        expect(mocks.closeWorkspace).not.toHaveBeenCalled()
+      } finally {
+        mocks.config.worktreeRecords = previousRecords
+        await rm(cwd, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('cancels terminal closure and rejects duplicate, malformed, stale and untrusted replies', async () => {
     const close = () => mocks.handlers.get('terminal:close')!(event, target.workspaceId)

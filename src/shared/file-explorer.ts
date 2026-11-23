@@ -12,7 +12,8 @@ export type FilePreview =
   | { kind: 'link'; target: string }
   | { kind: 'unavailable'; reason: string }
 
-export type FileAction = 'copy-relative' | 'copy-absolute' | 'reveal'
+export type FileAction = 'copy-relative' | 'copy-absolute' | 'reveal' | 'trash'
+export type FileActionResult = { worktreeProjects: string[] } | null
 export type FileWatchEvent =
   | { kind: 'ready' }
   | { kind: 'change'; paths: string[] }

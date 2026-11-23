@@ -129,7 +129,9 @@ export const WorkspaceItem = memo(function WorkspaceItem({
                 >
                   {scanEntry.status === 'ready'
                     ? 'Worktree · 已锁定'
-                    : `Worktree · ${scanEntry.status}`}
+                    : scanEntry.status === 'missing'
+                      ? 'Worktree · 已失效'
+                      : `Worktree · ${scanEntry.status}`}
                 </Badge>
               </div>
             )}

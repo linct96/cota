@@ -117,6 +117,7 @@ const mocks = vi.hoisted(() => {
     getWorkspaceOpenerIcons: vi.fn(),
     openPath: vi.fn(),
     openExternal: vi.fn(),
+    trashItem: vi.fn(),
     addProject: vi.fn(),
     assertBaseWorkspaceRemovable: vi.fn(),
     setScrollback: vi.fn(),
@@ -230,7 +231,7 @@ vi.mock('electron', () => ({
     stop: mocks.stopBlocker,
     isStarted: mocks.isBlockerStarted,
   },
-  shell: { openPath: mocks.openPath, openExternal: mocks.openExternal },
+  shell: { openPath: mocks.openPath, openExternal: mocks.openExternal, trashItem: mocks.trashItem },
   Menu: { setApplicationMenu: vi.fn(), buildFromTemplate: mocks.buildMenu },
 }))
 vi.mock('../../../src/main/git/worktrees/manager', () => ({

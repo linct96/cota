@@ -121,7 +121,14 @@ export function FileExplorer({
     setActionError(undefined)
     void window.desktop
       .fileAction(target, path, action)
-      .then(unwrap)
+      .then((result) => {
+        const outcome = unwrap(result)
+        if (!outcome || action !== 'trash') return
+        refresh([fileParent(path)])
+        const { refreshWorktrees } = useWorkspace.getState()
+        for (const projectPath of outcome.worktreeProjects)
+          void refreshWorktrees(projectPath).catch(console.error)
+      })
       .catch((cause) => setActionError(cause instanceof Error ? cause.message : String(cause)))
   }
 
@@ -230,6 +237,13 @@ export function FileExplorer({
                 {window.desktop.platform === 'darwin'
                   ? '在 Finder 中显示'
                   : '在文件资源管理器中显示'}
+              </ContextMenuItem>
+              <ContextMenuItem
+                variant="destructive"
+                className="file-explorer-trash"
+                onClick={() => act(entry.path, 'trash')}
+              >
+                删除
               </ContextMenuItem>
             </ContextMenuGroup>
           </ContextMenuContent>
