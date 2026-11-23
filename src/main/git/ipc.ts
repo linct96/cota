@@ -59,9 +59,9 @@ export function registerGitIPC(deps: {
   function prune(): void {
     const snapshot = config.snapshot()
     codeHosting.prune([
-      ...snapshot.recentProjects,
+      ...snapshot.projects,
       ...(snapshot.layout?.workspaces || [])
-        .filter((workspace) => snapshot.recentProjects.includes(workspace.projectPath))
+        .filter((workspace) => snapshot.projects.includes(workspace.projectPath))
         .flatMap((workspace) =>
           workspace.kind === 'git-worktree'
             ? snapshot.worktreeRecords
@@ -72,9 +72,9 @@ export function registerGitIPC(deps: {
     ])
     branches.prune([
       ...(snapshot.layout?.workspaces || [])
-        .filter((workspace) => snapshot.recentProjects.includes(workspace.projectPath))
+        .filter((workspace) => snapshot.projects.includes(workspace.projectPath))
         .map((workspace) => ({ projectPath: workspace.projectPath, workspaceId: workspace.id })),
-      ...snapshot.recentProjects.map((projectPath) => ({ projectPath })),
+      ...snapshot.projects.map((projectPath) => ({ projectPath })),
     ])
   }
 
@@ -124,7 +124,7 @@ export function registerGitIPC(deps: {
       const view = await withBranchTarget(target, (targetBinding) =>
         branches.query(targetBinding.cwd, id, force),
       )
-      if (owner() !== binding || !config.snapshot().recentProjects.includes(target.projectPath))
+      if (owner() !== binding || !config.snapshot().projects.includes(target.projectPath))
         throw new WorktreeError('REPOSITORY_UNAVAILABLE', '工作区绑定已改变，请重新读取。')
       return view
     } catch (error) {

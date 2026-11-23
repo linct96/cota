@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 describe('Workspace program launch IPC', () => {
   it('opens a known project in the system file manager without a saved program', async () => {
     const directory = await realpath(process.cwd())
-    mocks.config.recentProjects = [directory]
+    mocks.config.projects = [directory]
     expect(
       await mocks.handlers.get('workspace:open-with')!(event, directory, 'system-file-manager'),
     ).toEqual({ ok: true })
@@ -17,7 +17,7 @@ describe('Workspace program launch IPC', () => {
 
   it('reports system file manager errors and allows retry', async () => {
     const directory = await realpath(process.cwd())
-    mocks.config.recentProjects = [directory]
+    mocks.config.projects = [directory]
     await mocks.handlers.get('app:bootstrap')!(event)
     mocks.openPath.mockResolvedValueOnce('Unable to open directory')
     const pending = mocks.handlers.get('workspace:open-with')!(
@@ -40,7 +40,7 @@ describe('Workspace program launch IPC', () => {
   })
 
   it('uses only settings programs for known workspaces without touching terminal sessions', async () => {
-    mocks.config.recentProjects = [path]
+    mocks.config.projects = [path]
     expect(await mocks.handlers.get('workspace:open-with')!(event, path, 'zed')).toEqual({
       ok: true,
     })
@@ -117,7 +117,7 @@ describe('Workspace program launch IPC', () => {
     const open = mocks.handlers.get('workspace:open-with')!
     expect(await open(event, path, 'zed')).toMatchObject({ ok: false })
     expect(await open(event, path, 'system-file-manager')).toMatchObject({ ok: false })
-    mocks.config.recentProjects = [path]
+    mocks.config.projects = [path]
     expect(await open({ ...event, senderFrame: {} }, path, 'system-file-manager')).toMatchObject({
       ok: false,
     })
@@ -146,7 +146,7 @@ describe('Workspace program launch IPC', () => {
   })
 
   it('shows a launch failure through the existing confirmation channel and permits retry', async () => {
-    mocks.config.recentProjects = [path]
+    mocks.config.projects = [path]
     await mocks.handlers.get('app:bootstrap')!(event)
     mocks.openWorkspaceWith.mockRejectedValueOnce(new Error('command not found'))
     const pending = mocks.handlers.get('workspace:open-with')!(event, path, 'zed')

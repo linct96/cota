@@ -261,7 +261,7 @@ describe('Terminal tabs and split panes', () => {
       value: {
         config: {
           ...structuredClone(DEFAULT_CONFIG),
-          recentProjects: [a.projectPath],
+          projects: [a.projectPath],
           layout: persisted,
         },
         sessions: store().tabs.map((tab) => ({

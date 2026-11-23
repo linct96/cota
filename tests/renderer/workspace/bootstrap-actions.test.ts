@@ -1,4 +1,4 @@
-import { api } from './workspace.fixture'
+import { api, baseWorkspace } from './workspace.fixture'
 import { describe, expect, it, vi } from 'vitest'
 import type { Result } from '../../../src/shared/contracts'
 import { DEFAULT_CONFIG } from '../../../src/shared/contracts'
@@ -10,16 +10,40 @@ import { restoreAgentWorkspace } from './agent-workspace.fixture'
 describe('Workspace bootstrap and restoration', () => {
   it('loads recent workspaces without selection and creates a terminal only after selection', async () => {
     const store = () => useWorkspace.getState()
-    const paths = ['/tmp/中文 项目', '/tmp/other']
+    const paths = Array.from({ length: 20 }, (_, index) => `/tmp/project-${index}`)
+    const orphan = {
+      id: crypto.randomUUID(),
+      workspaceId: crypto.randomUUID(),
+      projectPath: '/tmp/overflow',
+      cwd: '/tmp/overflow',
+      workspaceKind: 'local' as const,
+      cols: 80,
+      rows: 24,
+      exited: false,
+    }
     vi.mocked(api.bootstrap).mockResolvedValueOnce({
       ok: true,
       value: {
-        config: { ...structuredClone(DEFAULT_CONFIG), recentProjects: paths },
-        sessions: [],
+        config: {
+          ...structuredClone(DEFAULT_CONFIG),
+          projects: paths,
+          layout: {
+            workspaces: paths.map(baseWorkspace),
+            tabs: [],
+            selectedWorkspaces: {},
+            activeTabs: {},
+          },
+        },
+        sessions: [orphan],
       },
     })
     await store().bootstrap()
-    expect(store()).toMatchObject({ ready: true, projects: paths, tabs: [] })
+    expect(store()).toMatchObject({
+      ready: true,
+      projects: paths,
+      tabs: [],
+      orphanSessions: [orphan],
+    })
     expect(currentWorkspace(store())).toBeUndefined()
     const workspace = store().workspaces[1]
     expect(await store().selectProject(workspace.projectPath, workspace.id)).toBe(true)
@@ -60,7 +84,7 @@ describe('Workspace bootstrap and restoration', () => {
       value: {
         config: {
           ...structuredClone(DEFAULT_CONFIG),
-          recentProjects: [path],
+          projects: [path],
           layout: {
             workspaces: [workspace, other],
             tabs: [lost],
@@ -162,7 +186,7 @@ describe('Workspace bootstrap and restoration', () => {
       value: {
         config: {
           ...structuredClone(DEFAULT_CONFIG),
-          recentProjects: [path],
+          projects: [path],
           layout: { ...saved, tabs: [{ ...saved.tabs[0], id: 'lost' }, ...saved.tabs] },
         },
         sessions: [...original, fresh].map((tab) => ({
@@ -210,7 +234,7 @@ describe('Workspace bootstrap and restoration', () => {
       value: {
         config: {
           ...structuredClone(DEFAULT_CONFIG),
-          recentProjects: ['/tmp/中文 项目'],
+          projects: ['/tmp/中文 项目'],
           projectGrouping: grouping,
         },
         sessions: [],

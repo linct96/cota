@@ -18,6 +18,7 @@ export function appPaths(configDirectory: string, userData: string) {
     agentCliCache: join(cache, 'agent-cli.json'),
     hostingAccountsCache: join(cache, 'code-hosting-accounts.json'),
     usageAnalyticsCache: join(cache, 'usage-analytics'),
+    workspaceState: join(state, 'workspace.json'),
     usageRefreshState: join(state, 'usage-refresh-state.json'),
     worktreeSetups: join(state, 'worktree-setups'),
   }

@@ -27,7 +27,7 @@ export function registerTerminalIPC(deps: {
     const value = input as CreateTerminal
     if (
       lifecycle.removingWorkspace?.projectPath === value.projectPath &&
-      (lifecycle.removingWorkspace.removeProject ||
+      (!lifecycle.removingWorkspace.workspaceId ||
         lifecycle.removingWorkspace.workspaceId === value.workspaceId)
     )
       throw new Error('正在删除此工作区，无法新建终端。')
@@ -40,7 +40,7 @@ export function registerTerminalIPC(deps: {
     return worktrees.withTerminalTarget(value, (binding) => {
       if (
         (lifecycle.removingWorkspace?.projectPath === value.projectPath &&
-          (lifecycle.removingWorkspace.removeProject ||
+          (!lifecycle.removingWorkspace.workspaceId ||
             lifecycle.removingWorkspace.workspaceId === value.workspaceId)) ||
         worktrees.removing ||
         lifecycle.exiting ||
@@ -90,7 +90,7 @@ export function registerTerminalIPC(deps: {
   handle('terminal:attach', (input: unknown) => {
     if (!input || typeof input !== 'object') throw new Error('请先打开项目目录。')
     const value = input as AttachTerminal
-    if (!config.snapshot().recentProjects.includes(value.projectPath))
+    if (!config.snapshot().projects.includes(value.projectPath))
       throw new Error('请先打开项目目录。')
     return worktrees.withTerminalTarget(value, (binding) =>
       manager.request('attach', [{ id: value.id, attachmentId: value.attachmentId, ...binding }]),

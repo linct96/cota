@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { worktreeSetupSchema } from '../../shared/worktree-setup'
 import { pendingHostedReviewSchema } from '../../shared/code-hosting'
 import type { PendingHostedReview } from '../../shared/code-hosting'
@@ -17,110 +18,176 @@ import type {
   AppConfig,
   Preferences,
   ProjectWorkspace,
+  WorkspaceLayout,
+  WorkspaceTarget,
   WorktreeRecord,
 } from '../../shared/contracts'
-import {
-  absolutePath,
-  preferences,
-  workspaceLayout,
-  worktreeNameHistory,
-  worktreeRecords,
-} from '../validation'
+import { absolutePath, workspaceLayout, worktreeNameHistory, worktreeRecords } from '../validation'
+import { readConfigSettings, writeConfigSettings } from './config-settings'
+import type { ConfigFile } from './config-settings'
+
+const MAX_PROJECTS = 20
+
+export interface WorkspaceStateFile {
+  worktree: WorktreeRecord[]
+  layout?: WorkspaceLayout
+}
+
+async function readJson(file: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
+async function writeJson(file: string, value: ConfigFile | WorkspaceStateFile): Promise<void> {
+  const temp = `${file}.${randomUUID()}.tmp`
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  try {
+    await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
+    await rename(temp, file)
+  } catch (error) {
+    await unlink(temp).catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code !== 'ENOENT') console.warn('未能清理临时配置文件。', cause)
+    })
+    throw error
+  }
+}
 
 export class ConfigStore {
   private config: AppConfig = structuredClone(DEFAULT_CONFIG)
+  private savedSettings: unknown
   private queue: Promise<unknown> = Promise.resolve()
   private loadError?: string
+  private workspaceLoadError?: string
+  private workspaceDirty = false
 
-  constructor(private readonly file: string) {}
+  constructor(
+    private readonly file: string,
+    private readonly workspaceFile: string,
+  ) {}
 
   async load(): Promise<{ config: AppConfig; warning?: string }> {
     try {
-      const value: unknown = JSON.parse(await readFile(this.file, 'utf8'))
-      if (!value || typeof value !== 'object') throw new Error('配置不是对象')
-      const data = value as Record<keyof AppConfig, unknown>
-      if (data.version !== 2 || !Array.isArray(data.recentProjects))
-        throw new Error('不支持的配置版本或项目列表（仅支持 V2，不自动迁移旧配置）')
-      const next: AppConfig = {
-        version: 2,
-        recentProjects: [...new Set(data.recentProjects.map(absolutePath))].slice(0, 20),
-        preferences: preferences(data.preferences),
-        worktreeRecords: worktreeRecords(data.worktreeRecords),
-      }
-      if (data.projectGrouping !== undefined) {
-        const grouping = projectGroupingSchema.parse(data.projectGrouping)
-        for (const group of grouping.groups) group.projects = group.projects.map(absolutePath)
-        next.projectGrouping = pruneProjectGrouping(
-          projectGroupingSchema.parse(grouping),
-          next.recentProjects,
-        )
-      }
-      if (data.worktreeSetups !== undefined) {
-        if (
-          !data.worktreeSetups ||
-          typeof data.worktreeSetups !== 'object' ||
-          Array.isArray(data.worktreeSetups) ||
-          Object.keys(data.worktreeSetups).length > 1000
-        )
-          throw new Error('Worktree 初始化配置无效。')
-        next.worktreeSetups = Object.fromEntries(
-          Object.entries(data.worktreeSetups).map(([path, inputValue]) => [
-            absolutePath(path),
-            worktreeSetupSchema.parse(inputValue),
-          ]),
-        )
-      }
-      if (data.codeHostingPendingCreates !== undefined)
-        next.codeHostingPendingCreates = z
-          .array(z.union([z.string().regex(/^[a-f0-9]{64}$/), pendingHostedReviewSchema]))
-          .max(100)
-          .parse(data.codeHostingPendingCreates)
-      if (data.worktreeNameHistory !== undefined)
-        next.worktreeNameHistory = worktreeNameHistory(data.worktreeNameHistory)
-      if (data.layout !== undefined)
-        next.layout = workspaceLayout(data.layout, next.recentProjects, next.worktreeRecords)
-      this.config = next
+      const { config, settings } = await this.readConfig()
+      this.config = config
+      this.savedSettings = settings
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        this.loadError = `无法读取配置，原文件已保留。请修复或移走 ${this.file} 后重启。${error instanceof Error ? error.message : ''}`
-      }
+      this.loadError = this.readWarning(this.file, error)
+      return { config: this.snapshot(), warning: this.loadError }
     }
-    return { config: this.snapshot(), warning: this.loadError }
+
+    const next = this.snapshot()
+    try {
+      const value = await readJson(this.workspaceFile)
+      if (value !== undefined) {
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+          throw new Error('工作区状态不是对象')
+        const { worktree, layout } = value as Record<keyof WorkspaceStateFile, unknown>
+        const records = worktreeRecords(worktree)
+        if (layout !== undefined) next.layout = workspaceLayout(layout, undefined, records)
+        next.worktreeRecords = records
+      }
+    } catch (error) {
+      this.workspaceLoadError = this.readWarning(this.workspaceFile, error)
+    }
+    const diskLayout = structuredClone(next.layout)
+    const projects = new Set(next.projects)
+    this.removeLayoutWorkspaces(next, (entry) => !projects.has(entry.projectPath))
+    for (const path of projects) this.ensureBaseWorkspace(next, path)
+    this.workspaceDirty = !isDeepStrictEqual(diskLayout, next.layout)
+    this.config = next
+    return { config: this.snapshot(), warning: this.workspaceLoadError }
+  }
+
+  private readWarning(file: string, error: unknown): string {
+    return `无法读取配置，原文件已保留。请修复或移走 ${file} 后重启。${error instanceof Error ? error.message : ''}`
+  }
+
+  private ensureBaseWorkspace(config: AppConfig, projectPath: string): ProjectWorkspace {
+    const layout = (config.layout ??= {
+      workspaces: [],
+      tabs: [],
+      selectedWorkspaces: {},
+      activeTabs: {},
+    })
+    const existing = layout.workspaces.find(
+      (workspace) => workspace.projectPath === projectPath && workspace.kind === 'local',
+    )
+    if (existing) return existing
+    const workspace = { id: randomUUID(), projectPath, kind: 'local', name: '工作区' } as const
+    layout.workspaces.push(workspace)
+    return workspace
+  }
+
+  private async readConfig(): Promise<{ config: AppConfig; settings?: unknown }> {
+    const value = await readJson(this.file)
+    if (value === undefined) return { config: structuredClone(DEFAULT_CONFIG) }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('配置不是对象')
+    const data = value as Record<keyof ConfigFile, unknown>
+    if (!Array.isArray(data.projects)) throw new Error('配置的 projects 项目列表无效。')
+    const next: AppConfig = {
+      projects: [...new Set(data.projects.map(absolutePath))],
+      preferences: readConfigSettings(data.settings),
+      worktreeRecords: [],
+    }
+    if (data.projectGrouping !== undefined) {
+      const grouping = projectGroupingSchema.parse(data.projectGrouping)
+      for (const group of grouping.groups) group.projects = group.projects.map(absolutePath)
+      next.projectGrouping = pruneProjectGrouping(
+        projectGroupingSchema.parse(grouping),
+        next.projects,
+      )
+    }
+    if (data.worktreeSetups !== undefined) {
+      if (
+        !data.worktreeSetups ||
+        typeof data.worktreeSetups !== 'object' ||
+        Array.isArray(data.worktreeSetups) ||
+        Object.keys(data.worktreeSetups).length > 1000
+      )
+        throw new Error('Worktree 初始化配置无效。')
+      next.worktreeSetups = Object.fromEntries(
+        Object.entries(data.worktreeSetups).map(([path, inputValue]) => [
+          absolutePath(path),
+          worktreeSetupSchema.parse(inputValue),
+        ]),
+      )
+    }
+    if (data.codeHostingPendingCreates !== undefined)
+      next.codeHostingPendingCreates = z
+        .array(z.union([z.string().regex(/^[a-f0-9]{64}$/), pendingHostedReviewSchema]))
+        .max(100)
+        .parse(data.codeHostingPendingCreates)
+    if (data.worktreeNameHistory !== undefined)
+      next.worktreeNameHistory = worktreeNameHistory(data.worktreeNameHistory)
+    return { config: next, settings: data.settings }
   }
 
   snapshot(): AppConfig {
     return structuredClone(this.config)
   }
 
-  remember(path: string): Promise<void> {
-    return this.update((config) => {
-      if (!config.recentProjects.includes(path))
-        config.recentProjects = [...config.recentProjects, path].slice(-20)
-      if (config.layout) {
-        this.removeLayoutWorkspaces(
-          config,
-          (entry) => !config.recentProjects.includes(entry.projectPath),
-        )
-        config.layout = workspaceLayout(
-          config.layout,
-          config.recentProjects,
-          config.worktreeRecords,
-        )
-      }
+  async addProject(value: string): Promise<ProjectWorkspace> {
+    const path = absolutePath(value)
+    let workspace!: ProjectWorkspace
+    await this.update((config) => {
+      if (!config.projects.includes(path)) {
+        if (config.projects.length >= MAX_PROJECTS)
+          throw new Error(`最多添加 ${MAX_PROJECTS} 个项目，请先移除一个。`)
+        config.projects.push(path)
+        workspace = this.ensureBaseWorkspace(config, path)
+        config.layout = workspaceLayout(config.layout, config.projects, config.worktreeRecords)
+      } else workspace = this.ensureBaseWorkspace(config, path)
     })
+    return { ...workspace }
   }
 
-  forget(path: string): Promise<void> {
+  removeProject(path: string): Promise<void> {
     return this.update((config) => {
-      config.recentProjects = config.recentProjects.filter((entry) => entry !== path)
-      if (config.layout) {
-        this.removeLayoutWorkspaces(config, (entry) => entry.projectPath === path)
-        config.layout = workspaceLayout(
-          config.layout,
-          config.recentProjects,
-          config.worktreeRecords,
-        )
-      }
+      config.projects = config.projects.filter((entry) => entry !== path)
+      this.removeLayoutWorkspaces(config, (entry) => entry.projectPath === path)
     })
   }
 
@@ -140,7 +207,7 @@ export class ConfigStore {
       }
       if (change.type === 'create') {
         const path = change.projectPath ? absolutePath(change.projectPath) : undefined
-        if (path && !config.recentProjects.includes(path)) throw new Error('请先添加项目。')
+        if (path && !config.projects.includes(path)) throw new Error('请先添加项目。')
         if (path) {
           for (const entry of grouping.groups)
             entry.projects = entry.projects.filter((project) => project !== path)
@@ -155,7 +222,7 @@ export class ConfigStore {
         const group = grouping.groups.find((entry) => entry.id === change.groupId)
         if (change.groupId !== null && !group) throw new Error('分组不存在，请重新选择。')
         const path = absolutePath(change.projectPath)
-        if (!config.recentProjects.includes(path)) throw new Error('请先添加项目。')
+        if (!config.projects.includes(path)) throw new Error('请先添加项目。')
         for (const entry of grouping.groups)
           entry.projects = entry.projects.filter((project) => project !== path)
         if (group) {
@@ -178,7 +245,7 @@ export class ConfigStore {
   savePreferences(value: Preferences): Promise<void> {
     return this.update((config) => {
       config.preferences = value
-    })
+    }, 'config')
   }
 
   saveCodeHostingPending(key: string, pending: PendingHostedReview | null): Promise<void> {
@@ -196,7 +263,7 @@ export class ConfigStore {
     const path = absolutePath(projectPath)
     const definition = worktreeSetupSchema.parse(value)
     return this.update((config) => {
-      if (!config.recentProjects.includes(path)) throw new Error('请先打开项目目录。')
+      if (!config.projects.includes(path)) throw new Error('请先打开项目目录。')
       const definitions = { ...config.worktreeSetups }
       if (!definition.command && !definition.copyFiles.length) delete definitions[path]
       else definitions[path] = definition
@@ -206,7 +273,7 @@ export class ConfigStore {
 
   saveLayout(value: unknown): Promise<void> {
     return this.update((config) => {
-      const next = workspaceLayout(value, config.recentProjects, config.worktreeRecords)
+      const next = workspaceLayout(value, config.projects, config.worktreeRecords)
       for (const workspace of next.workspaces) {
         const existing = config.layout?.workspaces.find((entry) => entry.id === workspace.id)
         if (
@@ -219,15 +286,13 @@ export class ConfigStore {
         if (workspace.kind === 'git-worktree' && !existing)
           throw new Error('请通过 Main 创建或重新关联 Git 工作区。')
       }
-      // Only explicit Main lifecycle operations may remove a persisted Git workspace.
-      const retained =
-        config.layout?.workspaces.filter(
-          (entry) =>
-            entry.kind === 'git-worktree' && !next.workspaces.some((item) => item.id === entry.id),
-        ) || []
-      next.workspaces.push(...retained)
-      config.layout = workspaceLayout(next, config.recentProjects, config.worktreeRecords)
-    })
+      // A renderer snapshot can be older than a workspace just added in Main.
+      const ids = new Set(next.workspaces.map((entry) => entry.id))
+      next.workspaces.push(
+        ...(config.layout?.workspaces.filter((entry) => !ids.has(entry.id)) || []),
+      )
+      config.layout = workspaceLayout(next, config.projects, config.worktreeRecords)
+    }, 'workspace')
   }
 
   registerWorktree(record: WorktreeRecord, workspace?: ProjectWorkspace): Promise<void> {
@@ -250,13 +315,26 @@ export class ConfigStore {
           layout.workspaces.push(workspace)
         layout.selectedProject = workspace.projectPath
         layout.selectedWorkspaces[workspace.projectPath] = workspace.id
-        config.layout = workspaceLayout(layout, config.recentProjects, config.worktreeRecords)
+        config.layout = workspaceLayout(layout, config.projects, config.worktreeRecords)
       }
     })
   }
 
-  closeWorkspace(id: string): Promise<void> {
-    return this.update((config) => this.removeLayoutWorkspaces(config, (entry) => entry.id === id))
+  assertBaseWorkspaceRemovable(target: WorkspaceTarget): void {
+    const workspaces =
+      this.config.layout?.workspaces.filter(
+        (workspace) => workspace.projectPath === target.projectPath && workspace.kind === 'local',
+      ) || []
+    if (!workspaces.some((workspace) => workspace.id === target.workspaceId))
+      throw new Error('基础工作区不存在。')
+    if (workspaces.length === 1) throw new Error('每个项目至少保留一个基础工作区。')
+  }
+
+  closeWorkspace(target: WorkspaceTarget): Promise<void> {
+    return this.update((config) => {
+      this.assertBaseWorkspaceRemovable(target)
+      this.removeLayoutWorkspaces(config, (entry) => entry.id === target.workspaceId)
+    })
   }
 
   reserveWorktreeName(repoId: string, name: string): Promise<void> {
@@ -308,31 +386,71 @@ export class ConfigStore {
   }
 
   assertWritable(): void {
-    if (this.loadError) throw new Error(this.loadError)
+    const error = this.loadError || this.workspaceLoadError
+    if (error) throw new Error(error)
   }
 
   async flush(): Promise<void> {
     await this.queue
   }
 
-  private update(change: (config: AppConfig) => void): Promise<void> {
+  private update(
+    change: (config: AppConfig) => void,
+    force?: 'config' | 'workspace',
+  ): Promise<void> {
     const operation = this.queue.then(async () => {
-      this.assertWritable()
+      if (this.loadError) throw new Error(this.loadError)
       const next = this.snapshot()
       change(next)
       if (next.projectGrouping)
-        next.projectGrouping = pruneProjectGrouping(next.projectGrouping, next.recentProjects)
-      const temp = `${this.file}.${randomUUID()}.tmp`
-      await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-      try {
-        await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-        await rename(temp, this.file)
-        this.config = next
-      } finally {
-        await unlink(temp).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error
-        })
+        next.projectGrouping = pruneProjectGrouping(next.projectGrouping, next.projects)
+      const {
+        layout: previousLayout,
+        worktreeRecords: previousRecords,
+        ...previousConfig
+      } = this.config
+      const { layout, worktreeRecords: records, ...config } = next
+      const adding = config.projects.length > previousConfig.projects.length
+      const removing = config.projects.length < previousConfig.projects.length
+      const writeWorkspace =
+        (force === 'workspace' && (this.workspaceDirty || !!this.workspaceLoadError)) ||
+        !isDeepStrictEqual(layout, previousLayout) ||
+        !isDeepStrictEqual(records, previousRecords)
+      const saveWorkspace = async () => {
+        if (this.workspaceLoadError) throw new Error(this.workspaceLoadError)
+        await writeJson(this.workspaceFile, { layout, worktree: records })
       }
+      if (writeWorkspace && !removing && this.workspaceLoadError)
+        throw new Error(this.workspaceLoadError)
+      // On disk the project list commits membership; stale workspace entries are ignored on load.
+      if (adding && writeWorkspace) {
+        await saveWorkspace()
+        this.workspaceDirty = true
+      }
+      if (force === 'config' || !isDeepStrictEqual(config, previousConfig)) {
+        const { preferences, ...state } = config
+        const settings = writeConfigSettings(
+          preferences,
+          previousConfig.preferences,
+          this.savedSettings,
+        )
+        await writeJson(this.file, { ...state, settings })
+        this.savedSettings = settings
+        this.config = { ...this.config, ...config }
+      }
+      if (writeWorkspace && !adding) {
+        try {
+          await saveWorkspace()
+        } catch (error) {
+          if (!removing) throw error
+          this.workspaceDirty = true
+          console.warn('项目已移除，未能清理磁盘上的工作区状态。', error)
+          this.config = next
+          return
+        }
+      }
+      if (writeWorkspace) this.workspaceDirty = false
+      this.config = next
     })
     this.queue = operation.catch(() => {})
     return operation

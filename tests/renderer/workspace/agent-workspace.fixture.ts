@@ -59,7 +59,7 @@ export async function restoreAgentWorkspace() {
     value: {
       config: {
         ...structuredClone(DEFAULT_CONFIG),
-        recentProjects: [path],
+        projects: [path],
         layout: {
           workspaces: [workspace],
           tabs: [other, live, lost],

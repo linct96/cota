@@ -212,7 +212,7 @@ export const ProjectSection = memo(function ProjectSection({
                 onClick={() => actions.removeProject(path)}
               >
                 <Trash2 className="project-delete-icon" />
-                <span className="project-delete-label">删除项目</span>
+                <span className="project-delete-label">移除项目</span>
               </DropdownMenuItem>
             </DropdownMenuGroup>
           </DropdownMenuContent>

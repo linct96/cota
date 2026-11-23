@@ -272,7 +272,7 @@ describe('Git and hosting pure logic / mocked APIs (no Git required)', () => {
       Promise.resolve(provider === 'github' ? github : gitlab),
     )
     const service = new CodeHostingService(
-      new ConfigStore(join(directory, 'config.json')),
+      new ConfigStore(join(directory, 'config.json'), join(directory, 'workspace.json')),
       new SourceControlService(),
       undefined,
       scan,
@@ -291,7 +291,7 @@ describe('Git and hosting pure logic / mocked APIs (no Git required)', () => {
     if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600)
 
     const restarted = new CodeHostingService(
-      new ConfigStore(join(directory, 'config.json')),
+      new ConfigStore(join(directory, 'config.json'), join(directory, 'workspace.json')),
       new SourceControlService(),
       undefined,
       scan,
@@ -345,7 +345,7 @@ describe('Git and hosting pure logic / mocked APIs (no Git required)', () => {
     )
     const scan = vi.fn().mockResolvedValueOnce(detected).mockResolvedValueOnce(disconnected)
     const service = new CodeHostingService(
-      new ConfigStore(join(directory, 'config.json')),
+      new ConfigStore(join(directory, 'config.json'), join(directory, 'workspace.json')),
       new SourceControlService(),
       undefined,
       scan,
@@ -382,7 +382,7 @@ describe('Git and hosting pure logic / mocked APIs (no Git required)', () => {
       const unavailable: HostingAccounts = { status: 'cli-unavailable', message: 'CLI unavailable' }
       const scan = vi.fn().mockResolvedValue(detected)
       const service = new CodeHostingService(
-        new ConfigStore(join(directory, 'config.json')),
+        new ConfigStore(join(directory, 'config.json'), join(directory, 'workspace.json')),
         new SourceControlService(),
         undefined,
         scan,
@@ -440,7 +440,7 @@ describe('Git and hosting pure logic / mocked APIs (no Git required)', () => {
       .mockResolvedValueOnce(refreshed)
       .mockRejectedValueOnce(new Error('private'))
     const service = new CodeHostingService(
-      new ConfigStore(join(directory, 'config.json')),
+      new ConfigStore(join(directory, 'config.json'), join(directory, 'workspace.json')),
       new SourceControlService(),
       undefined,
       scan,
@@ -1003,7 +1003,7 @@ describe('Git and hosting pure logic / mocked APIs (no Git required)', () => {
       const get = vi.spyOn(adapter, 'get').mockResolvedValue(review)
       const merge = vi.spyOn(adapter, 'merge').mockResolvedValue({ ...review, state: 'merged' })
       const service = new CodeHostingService(
-        new ConfigStore(join(directory, 'hosting-config.json')),
+        new ConfigStore(join(directory, 'hosting-config.json'), join(directory, 'workspace.json')),
         new SourceControlService(),
         { github: adapter, gitlab: adapter },
       )

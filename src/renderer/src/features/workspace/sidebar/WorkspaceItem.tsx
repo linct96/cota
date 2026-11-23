@@ -45,6 +45,14 @@ export const WorkspaceItem = memo(function WorkspaceItem({
             )
           : undefined,
       removingWorkspace: currentState.removingWorkspace,
+      canRemove:
+        workspace.kind === 'git-worktree' ||
+        currentState.workspaces.some(
+          (entry) =>
+            entry.projectPath === workspace.projectPath &&
+            entry.kind === 'local' &&
+            entry.id !== workspace.id,
+        ),
       ready: currentState.ready,
       creatingWorktree: currentState.creatingWorktree,
       selectProject: currentState.selectProject,
@@ -181,9 +189,11 @@ export const WorkspaceItem = memo(function WorkspaceItem({
             title={
               workspace.kind === 'git-worktree'
                 ? '检查并确认后删除工作树及本地分支；存在未提交内容或未合并分支时需确认强制删除'
-                : '仅删除此工作区并结束其终端，不影响其他工作区或本地文件'
+                : state.canRemove
+                  ? '仅删除此工作区并结束其终端，不影响其他工作区或本地文件'
+                  : '每个项目至少保留一个基础工作区'
             }
-            disabled={!!state.removingWorkspace || state.creatingWorktree}
+            disabled={!state.canRemove || !!state.removingWorkspace || state.creatingWorktree}
             className="workspace-delete-item"
             onClick={() => actions.removeWorkspace(workspace)}
           >

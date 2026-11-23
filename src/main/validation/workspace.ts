@@ -1,7 +1,6 @@
 import { MAX_TERMINALS } from '../../shared/contracts'
 import type {
   ProjectWorkspace,
-  RemoveWorkspace,
   WorkspaceLayout,
   WorkspaceTarget,
   WorktreeRecord,
@@ -18,16 +17,9 @@ export function workspaceTarget(value: unknown): WorkspaceTarget {
   return { projectPath, workspaceId: terminalId(target.workspaceId) }
 }
 
-export function workspaceRemoval(value: unknown): RemoveWorkspace {
-  const target = workspaceTarget(value)
-  const { removeProject } = value as Partial<RemoveWorkspace>
-  if (typeof removeProject !== 'boolean') throw new Error('工作区删除参数无效。')
-  return { ...target, removeProject }
-}
-
 export function workspaceLayout(
   input: unknown,
-  projects: string[],
+  projects: string[] | undefined,
   records: WorktreeRecord[] = [],
 ): WorkspaceLayout {
   if (!input || typeof input !== 'object') throw new Error('工作区布局无效。')
@@ -48,7 +40,7 @@ export function workspaceLayout(
     if (!value || typeof value !== 'object') throw new Error('布局包含未打开的项目。')
     const entry = value as Record<string, unknown>
     const projectPath = absolutePath(entry.projectPath)
-    if (!projects.includes(projectPath)) throw new Error('布局包含未打开的项目。')
+    if (projects && !projects.includes(projectPath)) throw new Error('布局包含未打开的项目。')
     const workspace = {
       id: terminalId(entry.id),
       projectPath,

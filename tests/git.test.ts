@@ -1073,7 +1073,10 @@ describe.skipIf(!gitAvailable)('Git integration (requires Git)', () => {
         tracking: { remote: 'origin', branch: 'dev-ai-workflow-1.0' },
       }
       const readStatus = vi.spyOn(gitService, 'repositoryContext').mockResolvedValue(status)
-      const config = new ConfigStore(join(directory, 'hosting-config.json'))
+      const config = new ConfigStore(
+        join(directory, 'hosting-config.json'),
+        join(directory, 'workspace.json'),
+      )
       const accounts: { github: HostingAccounts; gitlab: HostingAccounts } = {
         github: { status: 'cli-unavailable', message: 'gh unavailable' },
         gitlab: {

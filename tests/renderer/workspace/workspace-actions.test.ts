@@ -1,4 +1,4 @@
-import { api } from './workspace.fixture'
+import { api, baseWorkspace } from './workspace.fixture'
 import { describe, expect, it, vi } from 'vitest'
 import type { Result } from '../../../src/shared/contracts'
 import {
@@ -144,7 +144,12 @@ describe('Workspace creation and removal', () => {
     await vi.waitFor(() => expect(store().tabs).toEqual([initial, second]))
     await store().selectProject(path, initial.workspaceId)
     expect(store().selectedWorkspaces[path]).toBe(initial.workspaceId)
-    await store().selectProject('/tmp/other')
+    const other = baseWorkspace('/tmp/other')
+    useWorkspace.setState({
+      projects: [...store().projects, other.projectPath],
+      workspaces: [...store().workspaces, other],
+    })
+    expect(await store().selectProject(other.projectPath)).toBe(true)
     await store().selectProject(path)
     expect(store().selectedWorkspaces[path]).toBe(initial.workspaceId)
     expect(store().tabs).toEqual([initial, second])
@@ -382,7 +387,6 @@ describe('Workspace creation and removal', () => {
     expect(await useWorkspace.getState().newWorkspace(path)).toBe(false)
     expect(useWorkspace.getState().workspaces).toEqual(original)
     expect(useWorkspace.getState().tabs).toEqual(tabs)
-    vi.mocked(api.selectProject).mockResolvedValueOnce({ ok: false, error: '目录不可访问' })
     expect(await useWorkspace.getState().selectProject('/missing')).toBe(false)
     expect(useWorkspace.getState().selectedProject).toBe(path)
     expect(useWorkspace.getState().workspaces).toEqual(original)
@@ -399,7 +403,7 @@ describe('Workspace creation and removal', () => {
   it('keeps the workspace and terminals unchanged when deletion is declined or fails', async () => {
     const store = () => useWorkspace.getState()
     await store().openProject()
-    store().newTerminal()
+    await store().newWorkspace(store().projects[0])
     const before = store()
     const id = before.workspaces[0].id
     vi.mocked(api.removeWorkspace).mockResolvedValueOnce({ ok: true, value: false })
@@ -425,8 +429,11 @@ describe('Workspace creation and removal', () => {
 
   it('removes only the target workspace after Main succeeds and selects a surviving sibling', async () => {
     const store = () => useWorkspace.getState()
-    await store().selectProject('/tmp/other')
-    store().newTerminal()
+    vi.mocked(api.openProject).mockResolvedValueOnce({
+      ok: true,
+      value: baseWorkspace('/tmp/other'),
+    })
+    await store().openProject()
     const other = store().tabs[0]
     await store().openProject()
     const path = store().selectedProject!
@@ -446,7 +453,6 @@ describe('Workspace creation and removal', () => {
     expect(api.removeWorkspace).toHaveBeenCalledExactlyOnceWith({
       projectPath: path,
       workspaceId: workspace.id,
-      removeProject: false,
     })
     expect(store().tabs).toHaveLength(3)
     finish({ ok: true, value: true })
@@ -478,29 +484,29 @@ describe('Workspace creation and removal', () => {
     expect(store().tabs).toEqual([siblingTab])
     expect(store().workspaces).toEqual([workspace])
     expect(await store().selectProject(path, initial.id)).toBe(false)
+    vi.mocked(api.openProject).mockResolvedValueOnce({ ok: true, value: workspace })
     await store().openProject()
     expect(store().workspaces).toEqual([workspace])
     expect(store().selectedWorkspaces[path]).toBe(workspace.id)
   })
 
-  it('removes the folder with its last workspace and creates a new workspace when reopened', async () => {
+  it('protects the last base workspace and releases the slot only on explicit project removal', async () => {
     const store = () => useWorkspace.getState()
     await store().openProject()
     const path = store().selectedProject!
     const id = store().workspaces[0].id
-    store().newTerminal()
-    await store().removeWorkspace(id)
-    expect(api.removeWorkspace).toHaveBeenCalledExactlyOnceWith({
-      projectPath: path,
-      workspaceId: id,
-      removeProject: true,
-    })
+    expect(await store().removeWorkspace(id)).toBe(false)
+    expect(api.removeWorkspace).not.toHaveBeenCalled()
+    expect(store().projects).toEqual([path])
+    expect(await store().removeProject(path)).toBe(true)
+    expect(api.removeProject).toHaveBeenCalledExactlyOnceWith(path)
     expect(store().projects).toEqual([])
     expect(store().selectedProject).toBeUndefined()
     expect(store().workspaces).toEqual([])
     expect(store().tabs).toEqual([])
     expect(store().activeTabs).toEqual({})
     expect(store().selectedWorkspaces).toEqual({})
+    vi.mocked(api.openProject).mockResolvedValueOnce({ ok: true, value: baseWorkspace(path) })
     await store().openProject()
     expect(store().workspaces).toHaveLength(1)
     expect(store().workspaces[0]).toMatchObject({ projectPath: path, name: '工作区' })
@@ -508,18 +514,28 @@ describe('Workspace creation and removal', () => {
   })
 
   it('removes a background workspace without changing the current project', async () => {
-    await useWorkspace.getState().openProject()
-    const id = useWorkspace.getState().workspaces[0].id
-    await useWorkspace.getState().selectProject('/tmp/current')
-    await useWorkspace.getState().removeWorkspace(id)
-    expect(useWorkspace.getState().selectedProject).toBe('/tmp/current')
-    expect(useWorkspace.getState().projects).toEqual(['/tmp/current'])
+    const store = () => useWorkspace.getState()
+    await store().openProject()
+    const [path] = store().projects
+    const id = store().workspaces[0].id
+    await store().newWorkspace(path)
+    vi.mocked(api.openProject).mockResolvedValueOnce({
+      ok: true,
+      value: baseWorkspace('/tmp/current'),
+    })
+    await store().openProject()
+    expect(await store().removeWorkspace(id)).toBe(true)
+    expect(store().selectedProject).toBe('/tmp/current')
+    expect(store().projects).toEqual([path, '/tmp/current'])
   })
 
   it('deletes all project workspaces and tabs without affecting another project', async () => {
     const store = () => useWorkspace.getState()
-    await store().selectProject('/tmp/other')
-    store().newTerminal()
+    vi.mocked(api.openProject).mockResolvedValueOnce({
+      ok: true,
+      value: baseWorkspace('/tmp/other'),
+    })
+    await store().openProject()
     const other = store().tabs[0]
     await store().openProject()
     const path = store().selectedProject!

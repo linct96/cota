@@ -29,7 +29,7 @@ export class WorktreeAccess {
 
   authorizeProject(value: string): string {
     const path = absolutePath(value)
-    if (!this.config.snapshot().recentProjects.includes(path))
+    if (!this.config.snapshot().projects.includes(path))
       throw new WorktreeError('INVALID_INPUT', '请先打开项目目录。')
     return path
   }

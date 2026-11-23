@@ -378,8 +378,8 @@ describe('Agent CLI cached management', () => {
     const configFile = join(root, 'config.json')
     const cacheFile = join(root, 'agent-cli.json')
     const legacyConfig = JSON.stringify({
-      ...DEFAULT_CONFIG,
-      preferences: { ...DEFAULT_CONFIG.preferences, scrollback: 4321 },
+      projects: [],
+      settings: { terminal: { scrollback: 4321 } },
       agentCliCache: agentCliCacheSchema.parse({
         entries: Object.fromEntries(
           ['pi', 'codex', 'claude', 'agy'].map((provider) => [
@@ -391,7 +391,7 @@ describe('Agent CLI cached management', () => {
     })
     await writeFile(configFile, legacyConfig)
     await writeFile(cacheFile, '{invalid')
-    const config = new ConfigStore(configFile)
+    const config = new ConfigStore(configFile, join(root, 'workspace.json'))
     await config.load()
     expect(config.snapshot()).not.toHaveProperty('agentCliCache')
     const settings = config.snapshot().preferences

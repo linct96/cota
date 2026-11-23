@@ -57,18 +57,7 @@ export function useWorkspaceView() {
   const showingChanges = sourceControl.changesOpen && sourceControl.changesActive
   const showingFile = activePinnedFile || (showingPreview ? sourceControl.file : undefined)
   const showingDiff = showingPreview || showingChanges || !!activePinnedDiff || !!activePinnedFile
-  // Keep projects with workspaces or terminals reachable outside the recent 20.
-  const projects = useWorkspace(
-    useShallow((currentState) => [
-      ...new Set([
-        ...currentState.projects,
-        ...currentState.workspaces.map((workspace) => workspace.projectPath),
-        ...currentState.tabs.map((tab) => tab.projectPath),
-        ...currentState.worktreeRecords.map((record) => record.projectPath),
-        ...currentState.orphanSessions.map((session) => session.projectPath),
-      ]),
-    ]),
-  )
+  const projects = useWorkspace((current) => current.projects)
 
   return {
     activeWorkspace,

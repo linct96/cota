@@ -124,7 +124,8 @@ describe.skipIf(!gitAvailable)('Native worktree paths and setup', () => {
         const reloaded = new WorktreeSetupService(config, manager, directory)
         expect((await reloaded.inspect(target)).run?.status).toBe('succeeded')
         expect(
-          (await new ConfigStore(join(root, 'config.json')).load()).config.worktreeSetups?.[repo],
+          (await new ConfigStore(join(root, 'config.json'), join(root, 'workspace.json')).load())
+            .config.worktreeSetups?.[repo],
         ).toEqual(definition)
         const last = (await reloaded.inspect(target)).run!
         await writeFile(

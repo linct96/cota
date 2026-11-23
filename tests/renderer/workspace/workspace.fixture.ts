@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, vi } from 'vitest'
-import type { DesktopAPI } from '../../../src/shared/contracts'
+import type { DesktopAPI, ProjectWorkspace } from '../../../src/shared/contracts'
 import { DEFAULT_CONFIG } from '../../../src/shared/contracts'
 import { useWorkspace } from '../../../src/renderer/src/state/workspace'
 
@@ -15,6 +15,10 @@ vi.mock('@xterm/addon-webgl', () => ({
     },
   ),
 }))
+
+export function baseWorkspace(projectPath: string): ProjectWorkspace {
+  return { id: crypto.randomUUID(), projectPath, kind: 'local', name: '工作区' }
+}
 
 let api: DesktopAPI
 beforeEach(() => {
@@ -88,7 +92,7 @@ beforeEach(() => {
       value: { config: structuredClone(DEFAULT_CONFIG), sessions: [] },
     }),
     saveLayout: vi.fn().mockResolvedValue({ ok: true }),
-    openProject: vi.fn().mockResolvedValue({ ok: true, value: '/tmp/中文 项目' }),
+    openProject: vi.fn().mockResolvedValue({ ok: true, value: baseWorkspace('/tmp/中文 项目') }),
     changeProjectGrouping: vi.fn(),
     selectProject: vi.fn().mockResolvedValue({ ok: true }),
     inspectRepository: vi.fn(),

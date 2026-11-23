@@ -10,11 +10,6 @@ export function createWorkspace(path: string, name = '工作区'): ProjectWorksp
   return { id: crypto.randomUUID(), projectPath: path, name, kind: 'local' }
 }
 
-function projectWorkspaces(path: string, state: WorkspaceState): ProjectWorkspace[] {
-  if (state.workspaces.some((workspace) => workspace.projectPath === path)) return state.workspaces
-  return [...state.workspaces, createWorkspace(path)]
-}
-
 export const createWorkspaceActions: StateCreator<
   WorkspaceState,
   [],
@@ -47,16 +42,19 @@ export const createWorkspaceActions: StateCreator<
       if (get().removingWorkspace || get().creatingWorktree || get().updatingProjectGrouping) return
       set({ projectOpenError: undefined })
       try {
-        const path = unwrap(await window.desktop.openProject())
-        if (!path || get().removingWorkspace || get().creatingWorktree) return
+        const opened = unwrap(await window.desktop.openProject())
+        if (!opened) return
+        const path = opened.projectPath
+        const busy = get().removingWorkspace || get().creatingWorktree
         set((state) => ({
           projects: state.projects.includes(path) ? state.projects : [...state.projects, path],
-          workspaces: projectWorkspaces(path, state),
-          selectedProject: path,
-          focusVersion: state.focusVersion + 1,
+          workspaces: state.workspaces.some((workspace) => workspace.id === opened.id)
+            ? state.workspaces
+            : [...state.workspaces, opened],
+          ...(!busy && { selectedProject: path, focusVersion: state.focusVersion + 1 }),
         }))
         const workspace = currentWorkspace(get())
-        if (workspace && !get().tabs.some((tab) => tab.workspaceId === workspace.id))
+        if (!busy && workspace && !get().tabs.some((tab) => tab.workspaceId === workspace.id))
           get().newTerminal()
         if (groupId) {
           try {
@@ -74,8 +72,7 @@ export const createWorkspaceActions: StateCreator<
     },
 
     async selectProject(path, workspaceId) {
-      if (get().removingWorkspace) return false
-      const existed = get().workspaces.some((workspace) => workspace.projectPath === path)
+      if (get().removingWorkspace || !get().projects.includes(path)) return false
       if (
         workspaceId &&
         !get().workspaces.some(
@@ -87,7 +84,7 @@ export const createWorkspaceActions: StateCreator<
         unwrap(await window.desktop.selectProject(path))
         if (
           get().removingWorkspace ||
-          (existed && !get().workspaces.some((workspace) => workspace.projectPath === path)) ||
+          !get().projects.includes(path) ||
           (workspaceId &&
             !get().workspaces.some(
               (workspace) => workspace.id === workspaceId && workspace.projectPath === path,
@@ -95,8 +92,6 @@ export const createWorkspaceActions: StateCreator<
         )
           return false
         set((state) => ({
-          projects: state.projects.includes(path) ? state.projects : [...state.projects, path],
-          workspaces: projectWorkspaces(path, state),
           selectedProject: path,
           selectedWorkspaces: workspaceId
             ? { ...state.selectedWorkspaces, [path]: workspaceId }
@@ -167,9 +162,13 @@ export const createWorkspaceActions: StateCreator<
           return false
         }
       }
-      const removeProject = !get().workspaces.some(
-        (item) => item.projectPath === workspace.projectPath && item.id !== id,
+      if (
+        !get().workspaces.some(
+          (item) =>
+            item.projectPath === workspace.projectPath && item.kind === 'local' && item.id !== id,
+        )
       )
+        return false
       set({ removingWorkspace: id })
       try {
         if (
@@ -177,7 +176,6 @@ export const createWorkspaceActions: StateCreator<
             await window.desktop.removeWorkspace({
               projectPath: workspace.projectPath,
               workspaceId: id,
-              removeProject,
             }),
           )
         )
@@ -188,21 +186,12 @@ export const createWorkspaceActions: StateCreator<
           delete activeTabs[id]
           const selectedWorkspaces = { ...state.selectedWorkspaces }
           const path = workspace.projectPath
-          if (selectedWorkspaces[path] === id || removeProject) {
+          if (selectedWorkspaces[path] === id) {
             const next = workspaces.find((item) => item.projectPath === path)
             if (next) selectedWorkspaces[path] = next.id
             else delete selectedWorkspaces[path]
           }
-          const projects = removeProject
-            ? state.projects.filter((project) => project !== path)
-            : state.projects
           return {
-            projects,
-            projectGrouping: pruneProjectGrouping(state.projectGrouping, projects),
-            selectedProject:
-              removeProject && state.selectedProject === path
-                ? projects[0] || workspaces[0]?.projectPath
-                : state.selectedProject,
             tabs: state.tabs.filter((tab) => tab.workspaceId !== id),
             terminalLayouts: removeTerminalPanes(
               state.terminalLayouts,
@@ -223,11 +212,7 @@ export const createWorkspaceActions: StateCreator<
     },
 
     async removeProject(path) {
-      if (
-        get().removingWorkspace ||
-        !get().workspaces.some((workspace) => workspace.projectPath === path)
-      )
-        return false
+      if (get().removingWorkspace || !get().projects.includes(path)) return false
       set({ removingWorkspace: path })
       try {
         if (!unwrap(await window.desktop.removeProject(path))) return false
@@ -245,12 +230,10 @@ export const createWorkspaceActions: StateCreator<
             projects,
             projectGrouping: pruneProjectGrouping(state.projectGrouping, projects),
             workspaces,
-            selectedProject:
-              state.selectedProject === path
-                ? projects[0] || workspaces[0]?.projectPath
-                : state.selectedProject,
+            selectedProject: state.selectedProject === path ? projects[0] : state.selectedProject,
             selectedWorkspaces,
             tabs: state.tabs.filter((tab) => tab.projectPath !== path),
+            orphanSessions: state.orphanSessions.filter((session) => session.projectPath !== path),
             terminalLayouts: removeTerminalPanes(
               state.terminalLayouts,
               new Set(state.tabs.filter((tab) => tab.projectPath === path).map((tab) => tab.id)),

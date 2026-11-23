@@ -20,6 +20,7 @@ import { shortcutBinding } from '../../../../../shared/shortcuts'
 import type { ProjectSidebarActions } from './project-sidebar-actions'
 import { ProjectGroup } from './ProjectGroup'
 import { AgentList } from './AgentList'
+import { OrphanSessions } from './OrphanSessions'
 import { ProjectSection } from './ProjectSection'
 import {
   ProjectGroupNameDialog,
@@ -285,14 +286,11 @@ export const ProjectSidebar = memo(function ProjectSidebar({
           </div>
           {(groupingError || state.projectOpenError) && (
             <p className="project-grouping-error px-4 pb-2 text-xs text-destructive" role="alert">
-              {groupingError || state.projectOpenError}
+              {state.projectOpenError || groupingError}
             </p>
           )}
           <ScrollArea className="project-list-scroll-area min-h-0 min-w-0 flex-1">
-            <nav
-              className="project-list recent-projects flex min-w-0 flex-col gap-2 p-2"
-              aria-label="项目列表"
-            >
+            <nav className="project-list flex min-w-0 flex-col gap-2 p-2" aria-label="项目列表">
               {groups.map((group) => {
                 const groupProjects = projects.filter((path) => group.projects.includes(path))
                 return (
@@ -331,6 +329,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                 </Empty>
               )}
             </nav>
+            <OrphanSessions />
           </ScrollArea>
         </SourceControlSectionLayout>
       </aside>

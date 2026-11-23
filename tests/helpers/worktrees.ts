@@ -51,9 +51,9 @@ export async function worktreeTestDirectory(): Promise<string> {
 export async function worktreeTestRepository(root: string) {
   const repo = join(root, '项目 空格')
   await init(repo)
-  const config = new ConfigStore(join(root, 'config.json'))
+  const config = new ConfigStore(join(root, 'config.json'), join(root, 'workspace.json'))
   await config.load()
-  await config.remember(repo)
+  await config.addProject(repo)
   const manager = new WorktreeManager(config, join(root, '.cota-dev', 'worktrees'))
   return { repo, config, manager }
 }

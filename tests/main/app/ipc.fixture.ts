@@ -48,7 +48,7 @@ const mocks = vi.hoisted(() => {
       | 'quickCommands'
       | 'openWith'
     >
-    recentProjects: string[]
+    projects: string[]
     worktreeRecords: WorktreeRecord[]
   } = {
     preferences: {
@@ -61,7 +61,7 @@ const mocks = vi.hoisted(() => {
       quickCommands: [],
       openWith: [{ id: 'zed', name: 'Zed', command: 'zed', arguments: '{path}' }],
     },
-    recentProjects: [],
+    projects: [],
     worktreeRecords: [],
   }
   return {
@@ -117,7 +117,8 @@ const mocks = vi.hoisted(() => {
     getWorkspaceOpenerIcons: vi.fn(),
     openPath: vi.fn(),
     openExternal: vi.fn(),
-    remember: vi.fn(),
+    addProject: vi.fn(),
+    assertBaseWorkspaceRemovable: vi.fn(),
     setScrollback: vi.fn(),
     readAgent: vi.fn(),
     hasLive: vi.fn(),
@@ -137,7 +138,7 @@ const mocks = vi.hoisted(() => {
     quit: vi.fn(),
     closeWorkspace: vi.fn(),
     closeProject: vi.fn(),
-    forget: vi.fn(),
+    removeProject: vi.fn(),
     create: vi.fn(),
     inspectRepository: vi.fn(),
     listWorktrees: vi.fn(),
@@ -365,12 +366,13 @@ vi.mock('../../../src/main/agents/cli/cache', () => ({
 vi.mock('../../../src/main/settings/config-store', () => ({
   ConfigStore: class {
     load = () => Promise.resolve({})
-    forget = mocks.forget
+    removeProject = mocks.removeProject
+    assertBaseWorkspaceRemovable = mocks.assertBaseWorkspaceRemovable
     closeWorkspace = mocks.saveWorkspaceClosure
     saveLayout = mocks.saveLayout
     flush = mocks.flush
     snapshot = () => structuredClone(mocks.config)
-    remember = mocks.remember
+    addProject = mocks.addProject
   },
 }))
 vi.mock('../../../src/main/host/host-client', () => ({
@@ -409,12 +411,10 @@ const path = '/missing/中文 项目'
 const target = {
   projectPath: path,
   workspaceId: '11111111-1111-4111-8111-111111111111',
-  removeProject: false,
 }
 const extra = {
   projectPath: path,
   workspaceId: '22222222-2222-4222-8222-222222222222',
-  removeProject: false,
 }
 const remove = (value: unknown = target) => mocks.handlers.get('workspace:remove')!(event, value)
 const stopAllAndQuit = () => {
@@ -477,7 +477,8 @@ beforeEach(() => {
   )
   mocks.closeWorkspace.mockResolvedValue(undefined)
   mocks.closeProject.mockResolvedValue(undefined)
-  mocks.forget.mockResolvedValue(undefined)
+  mocks.removeProject.mockResolvedValue(undefined)
+  mocks.assertBaseWorkspaceRemovable.mockReset()
   mocks.list.mockResolvedValue([])
   mocks.scanWorktrees.mockImplementation(() =>
     Promise.resolve({
@@ -502,17 +503,8 @@ beforeEach(() => {
     }
   })
   mocks.agentCliCache = structuredClone(initialAgentCliCache)
-  mocks.config.recentProjects = []
+  mocks.config.projects = []
   mocks.config.preferences.confirmCloseRunningTerminal = true
-  mocks.remember.mockImplementation((filePath: string) => {
-    try {
-      mocks.config.recentProjects.push(filePath)
-
-      return Promise.resolve()
-    } catch (cause) {
-      return Promise.reject(cause)
-    }
-  })
   mocks.setScrollback.mockResolvedValue(undefined)
   mocks.hasLive.mockResolvedValue(true)
   mocks.needsCloseConfirmation.mockResolvedValue(true)

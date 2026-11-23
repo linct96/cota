@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfigStore } from '../src/main/settings/config-store'
@@ -39,9 +39,9 @@ async function hostingFixture() {
     'fixture',
   )
   const file = join(directory, 'hosting-config.json')
-  const config = new ConfigStore(file)
+  const config = new ConfigStore(file, join(dirname(file), 'workspace.json'))
   await config.load()
-  await config.remember(directory)
+  await config.addProject(directory)
   const head = (await git('rev-parse', 'HEAD')).stdout.trim()
   const review = (
     number = 1,
@@ -380,7 +380,7 @@ describe.skipIf(!gitAvailable)('Hosting context and creation integration (requir
       adapter.branchHead.mockResolvedValueOnce('not-pushed')
       await expect(service.create(directory, input)).rejects.toThrow('重复创建保护')
       expect(adapter.create).toHaveBeenCalledOnce()
-      const reopened = new ConfigStore(file)
+      const reopened = new ConfigStore(file, join(dirname(file), 'workspace.json'))
       expect((await reopened.load()).warning).toBeUndefined()
       expect(reopened.snapshot().codeHostingPendingCreates).toHaveLength(1)
       const afterRestart = new CodeHostingService(reopened, sourceControl, {
@@ -411,7 +411,7 @@ describe.skipIf(!gitAvailable)('Hosting context and creation integration (requir
       adapter.branchHead.mockResolvedValue(head)
       adapter.branchHead.mockResolvedValueOnce('not-pushed')
       await expect(service.create(directory, input)).rejects.toThrow('重复创建保护')
-      const reopened = new ConfigStore(file)
+      const reopened = new ConfigStore(file, join(dirname(file), 'workspace.json'))
       await reopened.load()
       const afterRestart = new CodeHostingService(reopened, sourceControl, {
         github: adapter,
@@ -474,7 +474,7 @@ describe.skipIf(!gitAvailable)('Hosting context and creation integration (requir
     }, 15000)
     it('allows later review rounds while locking concurrent create and clear requests', async () => {
       const { input, adapter, head, file, review } = current
-      const reopened = new ConfigStore(file)
+      const reopened = new ConfigStore(file, join(dirname(file), 'workspace.json'))
       await reopened.load()
       const afterRestart = new CodeHostingService(reopened, sourceControl, {
         github: adapter,
@@ -563,7 +563,7 @@ describe.skipIf(!gitAvailable)('Hosting context and creation integration (requir
     it('keeps merged uncertain posts protected and preserves legacy creation locks', async () => {
       const { input, service, adapter, file, review } = current
       await expect(service.create(directory, input)).rejects.toThrow('重复创建保护')
-      const reopened = new ConfigStore(file)
+      const reopened = new ConfigStore(file, join(dirname(file), 'workspace.json'))
       await reopened.load()
       const pending = reopened.snapshot().codeHostingPendingCreates![0]
       if (typeof pending === 'string') throw new Error('Expected structured creation protection')
@@ -592,7 +592,7 @@ describe.skipIf(!gitAvailable)('Hosting context and creation integration (requir
         legacyFile,
         JSON.stringify({ ...reopened.snapshot(), codeHostingPendingCreates: [pending.key] }),
       )
-      const legacyConfig = new ConfigStore(legacyFile)
+      const legacyConfig = new ConfigStore(legacyFile, join(directory, 'legacy-workspace.json'))
       adapter.listOpen.mockResolvedValue([review(24)])
       expect((await legacyConfig.load()).warning).toBeUndefined()
       const legacyService = new CodeHostingService(legacyConfig, sourceControl, {

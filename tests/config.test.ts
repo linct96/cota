@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -12,9 +12,11 @@ import { preferredWorkspaceOpener } from '../src/shared/open-with'
 
 let root: string
 let file: string
+let workspaceFile: string
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'cota-config-'))
   file = join(root, 'config.json')
+  workspaceFile = join(root, 'state', 'workspace.json')
 })
 afterEach(async () => {
   await rm(root, { recursive: true, force: true })
@@ -25,10 +27,9 @@ function invalidValues(values: unknown[]) {
 }
 
 describe('local JSON configuration', () => {
-  it('defaults old configurations to enabled quota refresh and validates interval settings', async () => {
-    const { usageRefresh: _usageRefresh, ...legacyPreferences } = DEFAULT_CONFIG.preferences
-    await writeFile(file, JSON.stringify({ ...DEFAULT_CONFIG, preferences: legacyPreferences }))
-    const store = new ConfigStore(file)
+  it('defaults missing quota refresh settings and validates interval settings', async () => {
+    await writeFile(file, JSON.stringify({ projects: [], settings: {} }))
+    const store = new ConfigStore(file, workspaceFile)
     const loaded = await store.load()
     expect(loaded.warning).toBeUndefined()
     expect(loaded.config.preferences.usageRefresh).toEqual({
@@ -36,11 +37,14 @@ describe('local JSON configuration', () => {
       activeIntervalMinutes: 5,
       inactiveIntervalMinutes: 30,
     })
-    const usageRefresh = { enabled: false, activeIntervalMinutes: 2, inactiveIntervalMinutes: 60 }
+    const usageRefresh = { enabled: false, activeIntervalMinutes: 2, inactiveIntervalMinutes: 30 }
     await store.savePreferences({ ...loaded.config.preferences, usageRefresh })
-    expect((await new ConfigStore(file).load()).config.preferences.usageRefresh).toEqual(
-      usageRefresh,
-    )
+    expect(JSON.parse(await readFile(file, 'utf8')).settings).toEqual({
+      agents: { usageRefresh: { enabled: false, activeIntervalMinutes: 2 } },
+    })
+    expect(
+      (await new ConfigStore(file, workspaceFile).load()).config.preferences.usageRefresh,
+    ).toEqual(usageRefresh)
     for (const invalid of [
       { ...usageRefresh, enabled: 'false' },
       { ...usageRefresh, activeIntervalMinutes: 3 },
@@ -50,40 +54,64 @@ describe('local JSON configuration', () => {
   })
 
   it('starts with default configuration', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     expect((await store.load()).config).toEqual(DEFAULT_CONFIG)
+    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(DEFAULT_CONFIG.preferences.fileExplorer.followSymlinks).toBe(true)
     expect(DEFAULT_CONFIG.preferences.fileIconTheme).toBe('default')
   })
 
+  it('keeps explicit defaults on disk until the corresponding setting is changed and reset', async () => {
+    const explicit = {
+      notifications: { enabled: true },
+      terminal: { appearance: { fontSize: 14 } },
+    }
+    const original = JSON.stringify({ projects: [], settings: explicit })
+    await writeFile(file, original)
+    const store = new ConfigStore(file, workspaceFile)
+    expect(await store.load()).toEqual({ config: DEFAULT_CONFIG, warning: undefined })
+    expect(await readFile(file, 'utf8')).toBe(original)
+    await store.addProject('/tmp/project')
+    expect(JSON.parse(await readFile(file, 'utf8')).settings).toEqual(explicit)
+
+    const terminalAppearance = { ...DEFAULT_CONFIG.preferences.terminalAppearance, fontWeight: 500 }
+    await store.savePreferences({ ...store.snapshot().preferences, terminalAppearance })
+    expect(JSON.parse(await readFile(file, 'utf8')).settings).toEqual({
+      notifications: { enabled: true },
+      terminal: { appearance: { fontSize: 14, fontWeight: 500 } },
+    })
+    expect(
+      (await new ConfigStore(file, workspaceFile).load()).config.preferences.terminalAppearance,
+    ).toEqual(terminalAppearance)
+
+    await store.savePreferences({ ...store.snapshot().preferences, notificationsEnabled: false })
+    await store.savePreferences(DEFAULT_CONFIG.preferences)
+    expect(JSON.parse(await readFile(file, 'utf8')).settings).toEqual({
+      terminal: { appearance: { fontSize: 14 } },
+    })
+  })
+
   it.each([false, true])(
-    'loads legacy window blur %s without writing until preferences are saved',
+    'drops obsolete terminal window blur %s on save, not on load',
     async (windowBlur) => {
-      const legacyFile = join(root, 'legacy-blur.json')
       const terminalAppearance = {
         ...DEFAULT_CONFIG.preferences.terminalAppearance,
         backgroundOpacity: 0.5,
       }
-      const legacyConfig = {
-        ...DEFAULT_CONFIG,
-        preferences: {
-          ...DEFAULT_CONFIG.preferences,
-          terminalAppearance: { ...terminalAppearance, windowBlur },
-        },
-      }
-      const expectedConfig = {
-        ...legacyConfig,
-        preferences: { ...legacyConfig.preferences, terminalAppearance },
-      }
-      const original = JSON.stringify(legacyConfig)
-      await writeFile(legacyFile, original)
-      const legacyStore = new ConfigStore(legacyFile)
-      const loaded = await legacyStore.load()
+      const original = JSON.stringify({
+        projects: [],
+        settings: { terminal: { appearance: { ...terminalAppearance, windowBlur } } },
+      })
+      await writeFile(file, original)
+      const store = new ConfigStore(file, workspaceFile)
+      const loaded = await store.load()
       expect(loaded.warning).toBeUndefined()
-      expect(loaded.config).toEqual(expectedConfig)
-      expect(await readFile(legacyFile, 'utf8')).toBe(original)
-      await legacyStore.savePreferences(loaded.config.preferences)
-      expect(JSON.parse(await readFile(legacyFile, 'utf8'))).toEqual(expectedConfig)
+      expect(loaded.config.preferences.terminalAppearance).toEqual(terminalAppearance)
+      expect(await readFile(file, 'utf8')).toBe(original)
+      await store.savePreferences(loaded.config.preferences)
+      expect(JSON.parse(await readFile(file, 'utf8')).settings.terminal.appearance).toEqual(
+        terminalAppearance,
+      )
     },
   )
 
@@ -99,19 +127,20 @@ describe('local JSON configuration', () => {
     await writeFile(
       file,
       JSON.stringify({
-        ...DEFAULT_CONFIG,
-        preferences: {
-          ...DEFAULT_CONFIG.preferences,
-          terminalAppearance: {
-            ...terminalAppearance,
-            separateLightTheme: flag,
-            colors: { background: '#123456', red: '#ff5555' },
+        projects: [],
+        settings: {
+          terminal: {
+            appearance: {
+              ...terminalAppearance,
+              separateLightTheme: flag,
+              colors: { background: '#123456', red: '#ff5555' },
+            },
           },
         },
       }),
     )
 
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     const loaded = await store.load()
     expect(loaded.warning).toBeUndefined()
     expect(loaded.config.preferences.terminalAppearance).toEqual({
@@ -119,8 +148,10 @@ describe('local JSON configuration', () => {
       themeLight,
     })
     await store.savePreferences(loaded.config.preferences)
-    expect((await new ConfigStore(file).load()).config).toEqual(loaded.config)
-    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(loaded.config)
+    expect((await new ConfigStore(file, workspaceFile).load()).config).toEqual(loaded.config)
+    expect(JSON.parse(await readFile(file, 'utf8')).settings.terminal.appearance).toEqual(
+      loaded.config.preferences.terminalAppearance,
+    )
   })
 
   it('defaults the file icon theme and explorer symlink setting', () => {
@@ -148,10 +179,10 @@ describe('local JSON configuration', () => {
     },
   )
 
-  it('persists recent projects and shell preferences before a layout is saved', async () => {
-    const store = new ConfigStore(file)
+  it('persists a managed project with its base workspace and saves shell preferences', async () => {
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
-    await store.remember('/tmp/中文 项目')
+    const workspace = await store.addProject('/tmp/中文 项目')
     await store.savePreferences({
       ...DEFAULT_CONFIG.preferences,
       shellName: '我的 Bash',
@@ -159,11 +190,11 @@ describe('local JSON configuration', () => {
       scrollback: 1000,
       preventSleep: true,
     })
-    const restored = await new ConfigStore(file).load()
-    expect(restored.config).toEqual({
-      version: 2,
+    const restored = await new ConfigStore(file, workspaceFile).load()
+    expect(restored.config).toMatchObject({
       worktreeRecords: [],
-      recentProjects: ['/tmp/中文 项目'],
+      projects: ['/tmp/中文 项目'],
+      layout: { workspaces: [workspace] },
       preferences: {
         ...DEFAULT_CONFIG.preferences,
         shellName: '我的 Bash',
@@ -182,41 +213,50 @@ describe('local JSON configuration', () => {
       { id: 'status', name: '状态', command: 'git status', scope: { type: 'global' as const } },
     ]
     await store.savePreferences({ ...store.snapshot().preferences, quickCommands })
-    expect((await new ConfigStore(file).load()).config.preferences.quickCommands).toEqual(
-      quickCommands,
-    )
+    expect(
+      (await new ConfigStore(file, workspaceFile).load()).config.preferences.quickCommands,
+    ).toEqual(quickCommands)
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+      projects: ['/tmp/中文 项目'],
+      settings: {
+        terminal: { shellName: '我的 Bash', shellPath: '/bin/bash', scrollback: 1000 },
+        quickCommands,
+      },
+    })
     expect((await stat(file)).mode & 0o777).toBe(0o600)
     await store.savePreferences({ ...store.snapshot().preferences, shellName: null })
-    expect((await new ConfigStore(file).load()).config.preferences).toMatchObject({
+    expect((await new ConfigStore(file, workspaceFile).load()).config.preferences).toMatchObject({
       shellName: null,
       shellPath: '/bin/bash',
     })
   })
 
   it('persists terminal GPU acceleration settings', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     for (const terminalGpuAcceleration of ['on', 'off', 'auto'] as const) {
       await store.savePreferences({ ...store.snapshot().preferences, terminalGpuAcceleration })
-      expect((await new ConfigStore(file).load()).config.preferences.terminalGpuAcceleration).toBe(
-        terminalGpuAcceleration,
-      )
+      expect(
+        (await new ConfigStore(file, workspaceFile).load()).config.preferences
+          .terminalGpuAcceleration,
+      ).toBe(terminalGpuAcceleration)
     }
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ projects: [] })
   })
 
   it('persists file icon theme settings', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     for (const fileIconTheme of ['material', 'default'] as const) {
       await store.savePreferences(preferences({ ...store.snapshot().preferences, fileIconTheme }))
-      expect((await new ConfigStore(file).load()).config.preferences.fileIconTheme).toBe(
-        fileIconTheme,
-      )
+      expect(
+        (await new ConfigStore(file, workspaceFile).load()).config.preferences.fileIconTheme,
+      ).toBe(fileIconTheme)
     }
   })
 
   it('defaults and persists preview reuse settings', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     expect(
       preferences({ ...DEFAULT_CONFIG.preferences, reusePreviewTabs: undefined }).reusePreviewTabs,
@@ -225,9 +265,9 @@ describe('local JSON configuration', () => {
       await store.savePreferences(
         preferences({ ...store.snapshot().preferences, reusePreviewTabs }),
       )
-      expect((await new ConfigStore(file).load()).config.preferences.reusePreviewTabs).toBe(
-        reusePreviewTabs,
-      )
+      expect(
+        (await new ConfigStore(file, workspaceFile).load()).config.preferences.reusePreviewTabs,
+      ).toBe(reusePreviewTabs)
     }
   })
 
@@ -241,7 +281,7 @@ describe('local JSON configuration', () => {
   )
 
   it('defaults and persists terminal close confirmation settings', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     expect(
       preferences({ ...DEFAULT_CONFIG.preferences, confirmCloseRunningTerminal: undefined })
@@ -252,7 +292,8 @@ describe('local JSON configuration', () => {
         preferences({ ...store.snapshot().preferences, confirmCloseRunningTerminal }),
       )
       expect(
-        (await new ConfigStore(file).load()).config.preferences.confirmCloseRunningTerminal,
+        (await new ConfigStore(file, workspaceFile).load()).config.preferences
+          .confirmCloseRunningTerminal,
       ).toBe(confirmCloseRunningTerminal)
     }
   })
@@ -267,15 +308,15 @@ describe('local JSON configuration', () => {
   )
 
   it('persists notification enablement settings', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     for (const notificationsEnabled of [false, true]) {
       await store.savePreferences(
         preferences({ ...store.snapshot().preferences, notificationsEnabled }),
       )
-      expect((await new ConfigStore(file).load()).config.preferences.notificationsEnabled).toBe(
-        notificationsEnabled,
-      )
+      expect(
+        (await new ConfigStore(file, workspaceFile).load()).config.preferences.notificationsEnabled,
+      ).toBe(notificationsEnabled)
     }
   })
 
@@ -289,15 +330,16 @@ describe('local JSON configuration', () => {
   )
 
   it('persists turn completion notification settings', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     for (const turnCompleteNotification of ['never', 'unfocused', 'always'] as const) {
       await store.savePreferences(
         preferences({ ...store.snapshot().preferences, turnCompleteNotification }),
       )
-      expect((await new ConfigStore(file).load()).config.preferences.turnCompleteNotification).toBe(
-        turnCompleteNotification,
-      )
+      expect(
+        (await new ConfigStore(file, workspaceFile).load()).config.preferences
+          .turnCompleteNotification,
+      ).toBe(turnCompleteNotification)
     }
   })
 
@@ -334,7 +376,7 @@ describe('local JSON configuration', () => {
   })
 
   it('persists built-in and custom notification sounds', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     const customSound = { path: join(root, '提示音 sound.MP3') }
     await writeFile(customSound.path, Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00'))
@@ -342,9 +384,9 @@ describe('local JSON configuration', () => {
       await store.savePreferences(
         preferences({ ...store.snapshot().preferences, notificationSound }),
       )
-      expect((await new ConfigStore(file).load()).config.preferences.notificationSound).toEqual(
-        notificationSound,
-      )
+      expect(
+        (await new ConfigStore(file, workspaceFile).load()).config.preferences.notificationSound,
+      ).toEqual(notificationSound)
     }
   })
 
@@ -376,54 +418,50 @@ describe('local JSON configuration', () => {
   )
 
   it.each(['two-tone', 'bong', 'thump', 'blip', 'sonar', 'blop', 'ding', 'clack', 'beep'])(
-    'migrates legacy notification sound %s without losing recent projects',
+    'normalizes obsolete notification sound %s in the notifications section',
     async (oldSound) => {
-      const store = new ConfigStore(file)
-      await store.load()
-      await store.remember('/tmp/中文 项目')
-      const oldConfig = {
-        ...store.snapshot(),
-        preferences: { ...store.snapshot().preferences, notificationSound: oldSound },
-      }
-      await writeFile(file, JSON.stringify(oldConfig))
-      const migrated = await new ConfigStore(file).load()
-      expect(migrated.warning).toBeUndefined()
-      expect(migrated.config.preferences.notificationSound).toBe('system')
-      expect(migrated.config.recentProjects).toEqual(store.snapshot().recentProjects)
+      await writeFile(
+        file,
+        JSON.stringify({
+          projects: [],
+          settings: { notifications: { sound: oldSound, enabled: false } },
+        }),
+      )
+      const loaded = await new ConfigStore(file, workspaceFile).load()
+      expect(loaded.warning).toBeUndefined()
+      expect(loaded.config.preferences.notificationSound).toBe('system')
+      expect(loaded.config.preferences.notificationsEnabled).toBe(false)
     },
   )
 
-  it('supplies defaults for missing legacy preferences', async () => {
-    await writeFile(file, JSON.stringify(DEFAULT_CONFIG))
-    const legacy = JSON.parse(await readFile(file, 'utf8'))
-    delete legacy.preferences.terminalGpuAcceleration
-    delete legacy.preferences.quickCommands
-    delete legacy.preferences.preventSleep
-    delete legacy.preferences.reusePreviewTabs
-    delete legacy.preferences.confirmCloseRunningTerminal
-    delete legacy.preferences.notificationsEnabled
-    delete legacy.preferences.turnCompleteNotification
-    delete legacy.preferences.notificationSound
-    delete legacy.preferences.fileIconTheme
-    await writeFile(file, JSON.stringify(legacy))
-    expect((await new ConfigStore(file).load()).config.preferences.terminalGpuAcceleration).toBe(
-      'auto',
-    )
-    expect((await new ConfigStore(file).load()).config.preferences.quickCommands).toEqual([])
-    expect((await new ConfigStore(file).load()).config.preferences.preventSleep).toBe(true)
-    expect((await new ConfigStore(file).load()).config.preferences.reusePreviewTabs).toBe(true)
-    expect(
-      (await new ConfigStore(file).load()).config.preferences.confirmCloseRunningTerminal,
-    ).toBe(true)
-    expect((await new ConfigStore(file).load()).config.preferences.fileIconTheme).toBe('default')
-    expect((await new ConfigStore(file).load()).config.preferences.notificationsEnabled).toBe(true)
-    expect((await new ConfigStore(file).load()).config.preferences.notificationSound).toBe('system')
-    expect((await new ConfigStore(file).load()).config.preferences.turnCompleteNotification).toBe(
-      'unfocused',
-    )
+  it('reads projects and drops obsolete config fields on save, not on load', async () => {
+    const projects = ['/tmp/中文 项目']
+    const original = JSON.stringify({
+      projects,
+      version: 1,
+      recentProjects: ['/tmp/ignored'],
+      preferences: { ...DEFAULT_CONFIG.preferences, theme: 'dark', scrollback: 20000 },
+      layout: { workspaces: [{}], tabs: [] },
+      worktreeRecords: [null],
+    })
+    await writeFile(file, original)
+    const store = new ConfigStore(file, workspaceFile)
+    const loaded = await store.load()
+    expect(loaded.warning).toBeUndefined()
+    expect(loaded.config).toMatchObject({
+      ...DEFAULT_CONFIG,
+      projects,
+      layout: { workspaces: [{ projectPath: projects[0], kind: 'local' }] },
+    })
+    expect(await readFile(file, 'utf8')).toBe(original)
+    await store.addProject('/tmp/other')
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+      projects: [...projects, '/tmp/other'],
+    })
+    expect(JSON.parse(await readFile(workspaceFile, 'utf8')).worktree).toEqual([])
   })
   it('persists custom and empty open-with lists', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     const custom = [
       { id: 'editor', name: 'Editor', command: '/opt/editor', arguments: '--folder {path}' },
@@ -434,7 +472,7 @@ describe('local JSON configuration', () => {
         openWith,
         preferredOpenerId: 'editor',
       })
-      const restored = (await new ConfigStore(file).load()).config.preferences
+      const restored = (await new ConfigStore(file, workspaceFile).load()).config.preferences
       expect(restored.openWith).toEqual(openWith)
       expect(restored.preferredOpenerId).toBe('editor')
       expect(
@@ -451,10 +489,10 @@ describe('local JSON configuration', () => {
     }
   })
   it('persists project grouping with exclusive membership, independent collapse state and non-destructive removal', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
-    await store.remember('/tmp/first')
-    await store.remember('/tmp/second')
+    await store.addProject('/tmp/first')
+    await store.addProject('/tmp/second')
     const first = await store.changeProjectGrouping({ type: 'create', name: ' 公司项目 ' })
     const firstId = first.groups[0].id
     expect(first.groups[0]).toMatchObject({ name: '公司项目', projects: [], collapsed: false })
@@ -499,7 +537,7 @@ describe('local JSON configuration', () => {
       store.changeProjectGrouping({ type: 'rename', id: secondId, name: '工具' }),
       store.changeProjectGrouping({ type: 'collapse', id: secondId, collapsed: true }),
     ])
-    const restored = (await new ConfigStore(file).load()).config
+    const restored = (await new ConfigStore(file, workspaceFile).load()).config
     expect(restored.projectGrouping).toEqual({
       groups: [
         { id: firstId, name: '公司项目', projects: [], collapsed: false },
@@ -517,20 +555,20 @@ describe('local JSON configuration', () => {
     })
     await store.changeProjectGrouping({ type: 'remove', id: secondId })
     expect(store.snapshot()).toMatchObject({
-      recentProjects: ['/tmp/first', '/tmp/second'],
+      projects: ['/tmp/first', '/tmp/second'],
       layout,
       worktreeRecords: [],
     })
     expect(store.snapshot().projectGrouping?.groups.map((group) => group.id)).toEqual([firstId])
-    expect((await new ConfigStore(file).load()).config.projectGrouping).toEqual(
+    expect((await new ConfigStore(file, workspaceFile).load()).config.projectGrouping).toEqual(
       store.snapshot().projectGrouping,
     )
   })
 
   it('rejects invalid project grouping changes without replacing persisted data', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
-    await store.remember('/tmp/project')
+    await store.addProject('/tmp/project')
     const grouping = await store.changeProjectGrouping({ type: 'create', name: '项目' })
     const id = grouping.groups[0].id
     const before = await readFile(file, 'utf8')
@@ -558,7 +596,7 @@ describe('local JSON configuration', () => {
       },
     }
     await writeFile(file, JSON.stringify(invalid))
-    const blocked = new ConfigStore(file)
+    const blocked = new ConfigStore(file, workspaceFile)
     expect((await blocked.load()).warning).toContain('原文件已保留')
     await expect(blocked.changeProjectGrouping({ type: 'create', name: '新分组' })).rejects.toThrow(
       '原文件已保留',
@@ -566,74 +604,80 @@ describe('local JSON configuration', () => {
     expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(invalid)
   })
 
-  it('prunes project grouping on removal, recent-project eviction and reload while keeping empty groups', async () => {
-    const store = new ConfigStore(file)
+  it('prunes project grouping on removal and reload while keeping empty groups', async () => {
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
-    await store.remember('/tmp/old')
-    await store.remember('/tmp/removed')
+    await store.addProject('/tmp/old')
+    await store.addProject('/tmp/removed')
     const grouping = await store.changeProjectGrouping({ type: 'create', name: '保留分组' })
     const id = grouping.groups[0].id
     await store.changeProjectGrouping({ type: 'move', projectPath: '/tmp/old', groupId: id })
     await store.changeProjectGrouping({ type: 'move', projectPath: '/tmp/removed', groupId: id })
-    await store.forget('/tmp/removed')
+    await store.removeProject('/tmp/removed')
     expect(store.snapshot().projectGrouping?.groups[0].projects).toEqual(['/tmp/old'])
-    for (let index = 0; index < 20; index++) await store.remember(`/tmp/new-${index}`)
+    await store.removeProject('/tmp/old')
     expect(store.snapshot().projectGrouping?.groups[0]).toMatchObject({ id, projects: [] })
-    const saved = store.snapshot()
-    saved.projectGrouping!.groups[0].projects = ['/tmp/old']
+    const saved = JSON.parse(await readFile(file, 'utf8'))
+    saved.projectGrouping.groups[0].projects = ['/tmp/old']
     await writeFile(file, JSON.stringify(saved))
-    expect((await new ConfigStore(file).load()).config.projectGrouping?.groups[0].projects).toEqual(
-      [],
-    )
+    expect(
+      (await new ConfigStore(file, workspaceFile).load()).config.projectGrouping?.groups[0]
+        .projects,
+    ).toEqual([])
     delete saved.projectGrouping
     await writeFile(file, JSON.stringify(saved))
-    const legacy = await new ConfigStore(file).load()
+    const legacy = await new ConfigStore(file, workspaceFile).load()
     expect(legacy.warning).toBeUndefined()
     expect(legacy.config.projectGrouping).toBeUndefined()
   })
 
-  it('serializes concurrent writes and keeps the last 20 additions in insertion order without reordering existing projects', async () => {
-    const store = new ConfigStore(file)
+  it('keeps the first 20 projects and rejects extra concurrent additions without reordering', async () => {
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
-    await Promise.all(Array.from({ length: 22 }, (_, i) => store.remember(`/tmp/p${i}`)))
-    await store.remember('/tmp/p5')
-    const saved = JSON.parse(await readFile(file, 'utf8'))
-    const expected = Array.from({ length: 20 }, (_, i) => `/tmp/p${i + 2}`)
-    expect(saved.recentProjects).toEqual(expected)
-    expect((await new ConfigStore(file).load()).config.recentProjects).toEqual(expected)
+    const expected = Array.from({ length: 20 }, (_, i) => `/tmp/p${i}`)
+    const results = await Promise.allSettled(
+      [...expected, '/tmp/overflow-1', '/tmp/overflow-2'].map((path) => store.addProject(path)),
+    )
+    expect(results.map((result) => result.status)).toEqual([
+      ...expected.map(() => 'fulfilled'),
+      'rejected',
+      'rejected',
+    ])
+    await store.addProject(expected[0])
+    expect((await new ConfigStore(file, workspaceFile).load()).config.projects).toEqual(expected)
   })
   it.each([
     '{broken',
-    '{"version":1,"recentProjects":[]}',
-    '{"version":2,"recentProjects":[],"worktreeRecords":[],"preferences":{"shellPath":null,"scrollback":5000}}',
+    '{"recentProjects":[]}',
+    '{"projects":null}',
+    '{"projects":[],"settings":null}',
+    '{"projects":[],"settings":{"terminal":[]}}',
+    '{"projects":[],"settings":{"terminal":{"appearance":null}}}',
+    '{"projects":[],"settings":{"terminal":{"scrollback":0}}}',
   ])('preserves invalid configuration without overwriting it: %s', async (text) => {
     await writeFile(file, text)
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     expect((await store.load()).warning).toContain('原文件已保留')
-    await expect(store.remember('/tmp/project')).rejects.toThrow('原文件已保留')
+    await expect(store.addProject('/tmp/project')).rejects.toThrow('原文件已保留')
     expect(await readFile(file, 'utf8')).toBe(text)
   })
   it('persists removal even for missing directories and allows adding them again', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
-    await store.remember('/missing/中文 项目')
-    await store.remember('/tmp/other')
-    await store.forget('/missing/中文 项目')
-    expect((await new ConfigStore(file).load()).config.recentProjects).toEqual(['/tmp/other'])
-    await store.remember('/missing/中文 项目')
-    expect(store.snapshot().recentProjects).toEqual(['/tmp/other', '/missing/中文 项目'])
+    await store.addProject('/missing/中文 项目')
+    await store.addProject('/tmp/other')
+    await store.removeProject('/missing/中文 项目')
+    expect((await new ConfigStore(file, workspaceFile).load()).config.projects).toEqual([
+      '/tmp/other',
+    ])
+    await store.addProject('/missing/中文 项目')
+    expect(store.snapshot().projects).toEqual(['/tmp/other', '/missing/中文 项目'])
   })
   it('persists layout atomically, prunes deleted projects, and rejects invalid owners without replacing valid data', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     const path = '/tmp/project'
-    await store.remember(path)
-    const workspace = {
-      id: randomUUID(),
-      projectPath: path,
-      name: '中文 workspace',
-      kind: 'local' as const,
-    }
+    const workspace = { ...(await store.addProject(path)), name: '中文 workspace' }
     const tab = { id: randomUUID(), projectPath: path, workspaceId: workspace.id, title: 'Agent' }
     const sibling = { ...tab, id: randomUUID(), title: 'Shell' }
     const split = {
@@ -655,9 +699,11 @@ describe('local JSON configuration', () => {
       selectedWorkspaces: { [path]: workspace.id },
       activeTabs: { [workspace.id]: tab.id },
     }
+    const configBefore = await readFile(file, 'utf8')
     await store.saveLayout(layout)
-    expect((await new ConfigStore(file).load()).config.layout).toEqual(layout)
-    const before = await readFile(file, 'utf8')
+    expect(await readFile(file, 'utf8')).toBe(configBefore)
+    expect((await new ConfigStore(file, workspaceFile).load()).config.layout).toEqual(layout)
+    const before = await readFile(workspaceFile, 'utf8')
     await expect(
       store.saveLayout({ ...layout, tabs: [{ ...tab, workspaceId: randomUUID() }] }),
     ).rejects.toThrow('所属工作区')
@@ -693,9 +739,9 @@ describe('local JSON configuration', () => {
         tabs: [tab, { ...sibling, workspaceId: other.id }],
       }),
     ).rejects.toThrow('跨工作区')
-    expect(await readFile(file, 'utf8')).toBe(before)
-    await store.forget(path)
-    expect((await new ConfigStore(file).load()).config.layout).toEqual({
+    expect(await readFile(workspaceFile, 'utf8')).toBe(before)
+    await store.removeProject(path)
+    expect((await new ConfigStore(file, workspaceFile).load()).config.layout).toEqual({
       workspaces: [],
       tabs: [],
       terminalLayouts: [],
@@ -703,33 +749,82 @@ describe('local JSON configuration', () => {
       activeTabs: {},
     })
   })
-  it('keeps persisted layout valid when a project falls outside the 20 most recent', async () => {
-    const store = new ConfigStore(file)
+  it('leaves both files unchanged at capacity and accepts a new project after removal', async () => {
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
-    await store.remember('/tmp/first')
-    const workspace = {
-      id: randomUUID(),
-      projectPath: '/tmp/first',
-      name: '工作区 1',
-      kind: 'local' as const,
-    }
+    const first = '/tmp/first'
+    const workspace = await store.addProject(first)
     await store.saveLayout({
       workspaces: [workspace],
       tabs: [],
-      selectedProject: '/tmp/first',
+      selectedProject: first,
       selectedWorkspaces: {},
       activeTabs: {},
     })
-    for (let index = 0; index < 20; index++) await store.remember(`/tmp/project-${index}`)
-    const restored = await new ConfigStore(file).load()
+    for (let index = 0; index < 19; index++) await store.addProject(`/tmp/project-${index}`)
+    const paths = [file, workspaceFile]
+    const before = await Promise.all(paths.map((path) => readFile(path, 'utf8')))
+    await expect(store.addProject('/tmp/overflow')).rejects.toThrow('最多添加 20 个项目')
+    expect(await Promise.all(paths.map((path) => readFile(path, 'utf8')))).toEqual(before)
+    await store.removeProject('/tmp/project-0')
+    await store.addProject('/tmp/overflow')
+    const restored = await new ConfigStore(file, workspaceFile).load()
     expect(restored.warning).toBeUndefined()
-    expect(restored.config.layout?.workspaces).toEqual([])
+    expect(restored.config.projects).toContain('/tmp/overflow')
+    expect(restored.config.layout?.workspaces).toContainEqual(workspace)
   })
+  it.each(['config', 'workspace'])(
+    'commits membership before layout cleanup (%s write fails)',
+    async (part) => {
+      const store = new ConfigStore(file, workspaceFile)
+      const workspace = await store.addProject('/tmp/p')
+      const blocked = part === 'config' ? file : workspaceFile
+      const backup = `${blocked}.bak`
+      await rename(blocked, backup)
+      await mkdir(blocked)
+      if (part === 'config') {
+        const before = await readFile(workspaceFile, 'utf8')
+        await expect(store.removeProject(workspace.projectPath)).rejects.toThrow()
+        expect(await readFile(workspaceFile, 'utf8')).toBe(before)
+        await expect(store.addProject('/tmp/not-committed')).rejects.toThrow()
+        expect(store.snapshot().layout?.workspaces).toEqual([workspace])
+      } else {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+          await store.removeProject(workspace.projectPath)
+          expect(warn).toHaveBeenCalledOnce()
+        } finally {
+          warn.mockRestore()
+        }
+      }
+      await rm(blocked, { recursive: true })
+      await rename(backup, blocked)
+      const { config, warning } = await new ConfigStore(file, workspaceFile).load()
+      expect(warning).toBeUndefined()
+      expect(config.projects).toEqual(part === 'config' ? [workspace.projectPath] : [])
+      expect(config.layout?.workspaces).toEqual(part === 'config' ? [workspace] : [])
+    },
+  )
+
+  it('loads all existing projects even over the limit and repairs missing base workspaces', async () => {
+    const projects = Array.from({ length: 21 }, (_, index) => `/tmp/project-${index}`)
+    await writeFile(file, JSON.stringify({ projects }))
+    const store = new ConfigStore(file, workspaceFile)
+    const { config, warning } = await store.load()
+    expect(warning).toBeUndefined()
+    expect(config.projects).toEqual(projects)
+    expect(config.layout?.workspaces.map((workspace) => workspace.projectPath)).toEqual(projects)
+    await expect(store.addProject(projects.at(-1)!)).resolves.toEqual(
+      config.layout?.workspaces.at(-1),
+    )
+    await expect(store.addProject('/tmp/overflow')).rejects.toThrow('最多添加 20 个项目')
+  })
+
   it('validates V2 worktree bindings and keeps registry ownership independent of layout writes', async () => {
-    const store = new ConfigStore(file)
+    const store = new ConfigStore(file, workspaceFile)
     await store.load()
     const path = '/tmp/project'
-    await store.remember(path)
+    const base = await store.addProject(path)
     const record = {
       id: randomUUID(),
       projectPath: path,
@@ -747,16 +842,32 @@ describe('local JSON configuration', () => {
       kind: 'git-worktree' as const,
       worktreeId: record.id,
     }
-    const layout = { workspaces: [workspace], tabs: [], selectedWorkspaces: {}, activeTabs: {} }
+    const layout = {
+      workspaces: [base, workspace],
+      tabs: [],
+      selectedWorkspaces: {},
+      activeTabs: {},
+    }
     await expect(store.saveLayout(layout)).rejects.toThrow('Main')
     await store.registerWorktree(record, workspace)
+    const target = { projectPath: path, workspaceId: base.id }
+    await expect(store.closeWorkspace(target)).rejects.toThrow('至少保留一个基础工作区')
+    const sibling = { ...base, id: randomUUID() }
+    await store.saveLayout({ ...layout, workspaces: [base, sibling, workspace] })
+    await store.closeWorkspace(target)
+    await expect(store.closeWorkspace({ ...target, workspaceId: sibling.id })).rejects.toThrow(
+      '至少保留一个基础工作区',
+    )
+    await store.saveLayout({ ...layout, workspaces: [base, workspace] })
+    await store.closeWorkspace({ ...target, workspaceId: sibling.id })
     await store.saveLayout(layout)
     await store.reserveWorktreeName(record.repoId, 'MERCURY')
     await store.reserveWorktreeName(record.repoId, 'mercury')
     expect(store.snapshot().worktreeNameHistory).toEqual({
       [record.repoId]: ['worktree', 'mercury'],
     })
-    const before = await readFile(file, 'utf8')
+    const before = await readFile(workspaceFile, 'utf8')
+    expect(JSON.parse(before)).toEqual({ layout, worktree: [record] })
     for (const name of ['', '.', '..', '../mars', 'mars\0venus'])
       await expect(store.reserveWorktreeName(record.repoId, name)).rejects.toThrow('名称历史')
     await expect(store.reserveWorktreeName('__proto__', 'mars')).rejects.toThrow('名称历史')
@@ -775,31 +886,51 @@ describe('local JSON configuration', () => {
       { ...record, id: randomUUID(), path: '/tmp/unique', origin: 'forged' },
     ])
       await expect(store.registerWorktree(invalid as typeof record)).rejects.toThrow()
-    expect(await readFile(file, 'utf8')).toBe(before)
+    expect(await readFile(workspaceFile, 'utf8')).toBe(before)
     await store.saveLayout({ ...layout, worktreeRecords: [] })
     expect(store.snapshot().worktreeRecords).toEqual([record])
-    const restored = await new ConfigStore(file).load()
+    const restored = await new ConfigStore(file, workspaceFile).load()
     expect(restored.warning).toBeUndefined()
-    expect(restored.config.layout?.workspaces).toEqual([workspace])
+    expect(restored.config.layout?.workspaces).toEqual([base, workspace])
     expect(restored.config.worktreeNameHistory).toEqual({
       [record.repoId]: ['worktree', 'mercury'],
     })
+    await writeFile(
+      workspaceFile,
+      JSON.stringify({ worktree: [record], layout: { ...layout, workspaces: [workspace] } }),
+    )
+    const repaired = new ConfigStore(file, workspaceFile)
+    const repairedLayout = (await repaired.load()).config.layout!
+    expect(repairedLayout.workspaces).toEqual([
+      workspace,
+      expect.objectContaining({ kind: 'local', projectPath: path }),
+    ])
+    await repaired.saveLayout(repairedLayout)
+    expect((await new ConfigStore(file, workspaceFile).load()).config.layout).toEqual(
+      repairedLayout,
+    )
   })
-  it('does not partially load a malformed V2 registry or layout and preserves the original file', async () => {
-    for (const data of [
-      { ...DEFAULT_CONFIG, worktreeRecords: null },
-      { ...DEFAULT_CONFIG, worktreeNameHistory: null },
-      { ...DEFAULT_CONFIG, worktreeNameHistory: { invalid: ['mars'] } },
-      { ...DEFAULT_CONFIG, worktreeNameHistory: { ['a'.repeat(24)]: ['../mars'] } },
-      { ...DEFAULT_CONFIG, recentProjects: ['/tmp/p'], layout: { workspaces: [{}], tabs: [] } },
-    ]) {
+  it('preserves malformed worktree history or workspace state and blocks writes', async () => {
+    const store = new ConfigStore(file, workspaceFile)
+    await store.addProject('/tmp/p')
+    const layout = { workspaces: [], tabs: [], selectedWorkspaces: {}, activeTabs: {} }
+    await store.saveLayout(layout)
+    const saved = await readFile(file, 'utf8')
+    for (const [path, data] of [
+      [file, { ...JSON.parse(saved), worktreeNameHistory: null }],
+      [file, { ...JSON.parse(saved), worktreeNameHistory: { invalid: ['mars'] } }],
+      [file, { ...JSON.parse(saved), worktreeNameHistory: { ['a'.repeat(24)]: ['../mars'] } }],
+      [workspaceFile, { worktree: null }],
+      [workspaceFile, { worktree: [], layout: { ...layout, workspaces: [{}] } }],
+    ] as const) {
       const text = JSON.stringify(data)
-      await writeFile(file, text)
-      const store = new ConfigStore(file)
-      expect((await store.load()).warning).toContain('原文件已保留')
-      expect(store.snapshot()).toEqual(DEFAULT_CONFIG)
-      await expect(store.saveLayout({})).rejects.toThrow('原文件已保留')
-      expect(await readFile(file, 'utf8')).toBe(text)
+      await writeFile(path, text)
+      const blocked = new ConfigStore(file, workspaceFile)
+      expect((await blocked.load()).warning).toContain(path)
+      expect(blocked.snapshot().projects).toEqual(path === file ? [] : ['/tmp/p'])
+      await expect(blocked.saveLayout(layout)).rejects.toThrow('原文件已保留')
+      expect(await readFile(path, 'utf8')).toBe(text)
+      if (path === file) await writeFile(file, saved)
     }
   })
 })

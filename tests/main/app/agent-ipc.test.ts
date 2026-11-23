@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 
 describe('Agent IPC revision and visibility validation', () => {
   it('rejects untrusted frames, malformed revisions and invalid terminal identities', async () => {
-    mocks.config.recentProjects = [path]
+    mocks.config.projects = [path]
     const value = {
       id: randomUUID(),
       projectPath: path,

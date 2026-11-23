@@ -12,7 +12,7 @@ import type { WorktreeSetupService } from '../git/worktrees/setup'
 import type { GitResources } from '../git/ipc'
 import { listWorkspaceOpeners, openWorkspaceWith } from '../system/open-with'
 import { getWorkspaceOpenerIcons } from '../system/open-with-icons'
-import { absolutePath, projectDirectory, workspaceRemoval } from '../validation'
+import { absolutePath, projectDirectory, workspaceTarget } from '../validation'
 
 export function registerWorkspaceIPC(deps: {
   handle: IpcHandler
@@ -38,34 +38,27 @@ export function registerWorkspaceIPC(deps: {
       lifecycle.closingTabs.size
     )
       return false
-    if (
-      config
-        .snapshot()
-        .worktreeRecords.some(
-          (record) =>
-            record.projectPath === target.projectPath &&
-            (!target.workspaceId ||
-              config
-                .snapshot()
-                .layout?.workspaces.some(
-                  (workspace) =>
-                    workspace.id === target.workspaceId && workspace.worktreeId === record.id,
-                )) &&
-            worktrees.initializing.has(record.id),
-        )
-    )
-      throw new Error('请先停止项目中的工作树初始化，再删除工作区或项目。')
     lifecycle.removingWorkspace = target
     try {
-      if (target.workspaceId) {
-        await manager.request('closeWorkspace', [
-          { projectPath: target.projectPath, workspaceId: target.workspaceId },
-        ])
+      await config.flush()
+      const { projectPath, workspaceId } = target
+      const { projects, worktreeRecords } = config.snapshot()
+      if (!projects.includes(projectPath)) throw new Error('项目不在管理列表中。')
+      if (workspaceId) {
+        const workspace = { projectPath, workspaceId }
+        config.assertBaseWorkspaceRemovable(workspace)
+        await manager.request('closeWorkspace', [workspace])
+        await config.closeWorkspace(workspace)
       } else {
-        await manager.request('closeProject', [target.projectPath])
+        if (
+          worktreeRecords.some(
+            (record) => record.projectPath === projectPath && worktrees.initializing.has(record.id),
+          )
+        )
+          throw new Error('请先停止项目中的工作树初始化，再移除项目。')
+        await manager.request('closeProject', [projectPath])
+        await config.removeProject(projectPath)
       }
-      if (target.workspaceId) await config.closeWorkspace(target.workspaceId)
-      if (target.removeProject) await config.forget(target.projectPath)
       return true
     } catch (error) {
       throw new Error(
@@ -80,24 +73,16 @@ export function registerWorkspaceIPC(deps: {
   handle('app:bootstrap', async () => {
     renderer.ready = true
     const sessions = await manager.request('list', [])
-    // A live Host session must not disappear just because its project aged out of recent items.
-    for (const { projectPath } of sessions)
-      if (!config.snapshot().recentProjects.includes(projectPath))
-        await config.remember(projectPath)
     const initial = config.snapshot()
     const worktreeScans: Record<string, WorktreeScan> = Object.fromEntries(
       await Promise.all(
-        [
-          ...new Set([
-            ...initial.recentProjects,
-            ...initial.worktreeRecords.map((entry) => entry.projectPath),
-          ]),
-        ].map(async (path) => [path, await worktrees.scanWorktrees(path, sessions, true)]),
+        initial.projects.map(async (path) => [path, await worktrees.scanWorktrees(path, sessions)]),
       ),
     )
     for (const session of sessions) {
       if (session.workspaceKind !== 'git-worktree') continue
       const snapshot = config.snapshot()
+      if (!snapshot.projects.includes(session.projectPath)) continue
       const record = snapshot.worktreeRecords.find(
         (entry) =>
           entry.id === session.worktreeId &&
@@ -124,11 +109,11 @@ export function registerWorkspaceIPC(deps: {
           worktreeId: record.id,
         })
     }
-    const snapshot = config.snapshot()
-    await manager.request('setScrollback', [snapshot.preferences.scrollback])
+    await manager.request('setScrollback', [config.snapshot().preferences.scrollback])
+    const currentSessions = await manager.request('list', [])
     const result = {
-      config: snapshot,
-      sessions: await manager.request('list', []),
+      config: config.snapshot(),
+      sessions: currentSessions,
       warning: deps.warning,
       worktreeScans,
     }
@@ -136,6 +121,7 @@ export function registerWorkspaceIPC(deps: {
     return result
   })
   handle('workspace:save-layout', async (value: WorkspaceLayout) => {
+    if (lifecycle.removingWorkspace) throw new Error('正在移除项目或工作区，请稍后重试。')
     const previous = config.snapshot().layout?.workspaces || []
     await config.saveLayout(value)
     git.prune()
@@ -161,18 +147,16 @@ export function registerWorkspaceIPC(deps: {
     })
     if (selected.canceled || !selected.filePaths[0]) return null
     const path = await projectDirectory(selected.filePaths[0])
-    if (lifecycle.removingWorkspace) throw new Error('正在删除工作区，请稍后再打开目录。')
-    await config.remember(path)
-    return path
+    assertLifecycle()
+    return lifecycle.trackOperation(() => config.addProject(path))
   })
   handle('project:select', async (value: unknown) => {
-    const path = await projectDirectory(value)
-    if (lifecycle.removingWorkspace) throw new Error('正在删除工作区，请稍后再切换。')
-    if (
-      !config.snapshot().recentProjects.includes(path) &&
-      config.snapshot().worktreeRecords.some((record) => record.projectPath === path)
-    )
-      await config.remember(path)
+    const path = absolutePath(value)
+    if (!config.snapshot().projects.includes(path)) throw new Error('请先添加项目。')
+    const directory = await projectDirectory(path)
+    assertLifecycle()
+    if (directory !== path || !config.snapshot().projects.includes(path))
+      throw new Error('项目目录已改变，请重新打开。')
   })
   handle('git:inspect-repository', (path: string) => worktrees.inspectRepository(path))
   handle('git:list-worktrees', (path: string) => worktrees.listWorktrees(path))
@@ -300,7 +284,7 @@ export function registerWorkspaceIPC(deps: {
         ? absolutePath(path)
         : await worktrees.withTerminalTarget(path as WorkspaceTarget, (binding) => binding.cwd)
     const snapshot = config.snapshot()
-    if (typeof path === 'string' && !snapshot.recentProjects.includes(directory))
+    if (typeof path === 'string' && !snapshot.projects.includes(directory))
       throw new Error('请先打开项目目录。')
     const systemFileManager = openerId === 'system-file-manager'
     const opener = snapshot.preferences.openWith.find((entry) => entry.id === openerId)
@@ -320,8 +304,6 @@ export function registerWorkspaceIPC(deps: {
       throw error
     }
   })
-  handle('workspace:remove', (value: unknown) => removeTarget(workspaceRemoval(value)))
-  handle('project:remove', (value: unknown) =>
-    removeTarget({ projectPath: absolutePath(value), removeProject: true }),
-  )
+  handle('workspace:remove', (value: unknown) => removeTarget(workspaceTarget(value)))
+  handle('project:remove', (value: unknown) => removeTarget({ projectPath: absolutePath(value) }))
 }

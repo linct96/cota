@@ -53,7 +53,7 @@ describe('Git IPC trust boundaries', () => {
 
   it('releases the repository gate during hosted reads and rejects a changed publication context', async () => {
     let locked = false
-    mocks.config.recentProjects = [path]
+    mocks.config.projects = [path]
     mocks.withTerminalTarget.mockImplementation(async (_target, action) => {
       locked = true
       try {
@@ -117,7 +117,7 @@ describe('Git IPC trust boundaries', () => {
   })
 
   it('resolves Git operations from Main bindings rather than Renderer identities', async () => {
-    mocks.config.recentProjects = [path]
+    mocks.config.projects = [path]
     const value = {
       id: randomUUID(),
       projectPath: path,

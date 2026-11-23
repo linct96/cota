@@ -19,7 +19,7 @@ describe('Terminal IPC trust boundaries', () => {
     })
   })
   it('discards forged terminal paths, executables and Agent definitions', async () => {
-    mocks.config.recentProjects = [path]
+    mocks.config.projects = [path]
     mocks.config.preferences.shellPath = '/bin/zsh'
     mocks.config.preferences.scrollback = 4321
     mocks.config.preferences.quickCommands = [

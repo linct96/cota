@@ -23,7 +23,7 @@ export function registerPortsIPC(deps: {
     await config.flush()
     const snapshot = config.snapshot()
     const workspaces = (snapshot.layout?.workspaces ?? []).flatMap((workspace) => {
-      if (!snapshot.recentProjects.includes(workspace.projectPath)) return []
+      if (!snapshot.projects.includes(workspace.projectPath)) return []
       const record =
         workspace.kind === 'git-worktree'
           ? snapshot.worktreeRecords.find(
@@ -49,7 +49,7 @@ export function registerPortsIPC(deps: {
     await config.flush()
     const snapshot = config.snapshot()
     if (
-      !snapshot.recentProjects.includes(target.projectPath) ||
+      !snapshot.projects.includes(target.projectPath) ||
       !snapshot.layout?.workspaces.some(
         (entry) => entry.id === target.workspaceId && entry.projectPath === target.projectPath,
       )

@@ -14,11 +14,11 @@ test('启动、取消选择与打开真实项目', async ({ desktop }) => {
   await expect(page.getByText('没有打开的项目', { exact: true })).toBeVisible()
   await desktop.openProject(null)
   await expect(page.getByText('没有打开的项目', { exact: true })).toBeVisible()
-  expect((await desktop.config()).recentProjects).toEqual([])
+  expect((await desktop.config()).projects).toEqual([])
 
   await desktop.openProject()
   await expect(page.getByRole('tablist', { name: '工作区标签' }).getByRole('tab')).toHaveCount(1)
-  expect((await desktop.config()).recentProjects).toEqual([desktop.repo])
+  expect((await desktop.config()).projects).toEqual([desktop.repo])
   expect(await desktop.git('status', '--porcelain')).toBe('')
 })
 
@@ -129,13 +129,15 @@ test('设置保存后正常退出，再启动仍保留', async ({ desktop }) => 
   await setting.click()
   await expect(setting).not.toBeChecked()
   await expect(setting).toBeEnabled()
-  await expect.poll(async () => (await desktop.config()).preferences.reusePreviewTabs).toBe(false)
+  await expect
+    .poll(async () => (await desktop.config()).settings?.general?.reusePreviewTabs)
+    .toBe(false)
   await desktop.restart()
   await desktop.page.getByRole('button', { name: '打开设置', exact: true }).click()
   await expect(
     desktop.page.getByRole('switch', { name: '允许复用预览标签', exact: true }),
   ).not.toBeChecked()
-  expect((await desktop.config()).recentProjects).toEqual([desktop.repo])
+  expect((await desktop.config()).projects).toEqual([desktop.repo])
 })
 
 test('工作树创建、切换和删除均作用于隔离 Home', async ({ desktop }) => {
@@ -149,9 +151,9 @@ test('工作树创建、切换和删除均作用于隔离 Home', async ({ deskto
   await expect(dialog).toBeHidden()
   const workspace = page.getByRole('button', { name: /^sample-project e2e-worktree，Git Worktree/ })
   await expect(workspace).toHaveAttribute('aria-current', 'page')
-  const config = await desktop.config()
-  expect(config.worktreeRecords).toHaveLength(1)
-  const record = config.worktreeRecords[0]
+  const { worktree } = await desktop.workspaceState()
+  expect(worktree).toHaveLength(1)
+  const record = worktree[0]
   expect(relative(desktop.home, record.path)).not.toMatch(/^\.\./)
   expect(await desktop.git('worktree', 'list', '--porcelain')).toContain(record.path)
   await expect(page.locator('.terminal-view:visible .xterm-rows')).toContainText('cota-e2e$')
@@ -177,7 +179,7 @@ test('工作树创建、切换和删除均作用于隔离 Home', async ({ deskto
       },
     ),
   ).toBe(false)
-  expect((await desktop.config()).worktreeRecords).toEqual([])
+  expect((await desktop.workspaceState()).worktree).toEqual([])
 })
 
 test('Renderer 重载后恢复同一终端和 Shell，不重复创建', async ({ desktop }) => {
@@ -190,7 +192,9 @@ test('Renderer 重载后恢复同一终端和 Shell，不重复创建', async ({
   )
   const tabId = await desktop.page.locator('.terminal-tab[aria-selected="true"]').getAttribute('id')
   await expect
-    .poll(async () => (await desktop.config()).layout?.tabs.map((tab) => `terminal-tab-${tab.id}`))
+    .poll(async () =>
+      (await desktop.workspaceState()).layout?.tabs.map((tab) => `terminal-tab-${tab.id}`),
+    )
     .toContain(tabId)
   await desktop.page.reload()
   await expect(desktop.page.locator('.terminal-tab[aria-selected="true"]')).toHaveAttribute(

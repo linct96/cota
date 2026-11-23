@@ -76,7 +76,7 @@ export class WorktreeRemoval {
         !ownedParent ||
         (await realpath(parent)) !== parent ||
         (await projectDirectory(record.path)) !== record.path ||
-        this.access.config.snapshot().recentProjects.includes(record.path) ||
+        this.access.config.snapshot().projects.includes(record.path) ||
         repository.rootPath === record.path
       )
         blockers.push('OWNERSHIP_MISMATCH')

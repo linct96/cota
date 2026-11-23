@@ -1,6 +1,6 @@
-import { api } from './workspace.fixture'
+import { api, baseWorkspace } from './workspace.fixture'
 import { describe, expect, it, vi } from 'vitest'
-import type { Result } from '../../../src/shared/contracts'
+import type { ProjectWorkspace, Result } from '../../../src/shared/contracts'
 import { MAX_TERMINALS } from '../../../src/shared/contracts'
 import { currentWorkspace, useWorkspace } from '../../../src/renderer/src/state/workspace'
 
@@ -25,7 +25,10 @@ describe('Project opening and grouping', () => {
     })
     expect(useWorkspace.getState().projectGrouping).toEqual(grouping)
     expect(useWorkspace.getState().tabs).toHaveLength(1)
-    vi.mocked(api.openProject).mockResolvedValueOnce({ ok: true, value: '/tmp/second' })
+    vi.mocked(api.openProject).mockResolvedValueOnce({
+      ok: true,
+      value: baseWorkspace('/tmp/second'),
+    })
     vi.mocked(api.changeProjectGrouping).mockResolvedValueOnce({ ok: false, error: '分组已删除' })
     await useWorkspace.getState().openProject(id)
     expect(useWorkspace.getState().projects).toEqual(['/tmp/中文 项目', '/tmp/second'])
@@ -77,23 +80,26 @@ describe('Project opening and grouping', () => {
 
   it('appends new projects in insertion order without moving existing projects when selected or reopened', async () => {
     const store = () => useWorkspace.getState()
-    const paths = Array.from({ length: 22 }, (_, index) => `/tmp/project-${index}`)
+    const paths = Array.from({ length: 20 }, (_, index) => `/tmp/project-${index}`)
     for (const path of paths) {
-      vi.mocked(api.openProject).mockResolvedValueOnce({ ok: true, value: path })
+      vi.mocked(api.openProject).mockResolvedValueOnce({ ok: true, value: baseWorkspace(path) })
       await store().openProject()
     }
-    expect(store().projects).toEqual(paths)
+    const error = '最多添加 20 个项目，请先移除一个。'
+    vi.mocked(api.openProject).mockResolvedValueOnce({ ok: false, error })
+    await store().openProject()
+    expect(store()).toMatchObject({ projects: paths, projectOpenError: error })
     await store().selectProject(paths[0])
-    vi.mocked(api.openProject).mockResolvedValueOnce({ ok: true, value: paths[0] })
+    vi.mocked(api.openProject).mockResolvedValueOnce({ ok: true, value: store().workspaces[0] })
     await store().openProject()
     expect(store().projects).toEqual(paths)
     expect(store().workspaces.map((workspace) => workspace.projectPath)).toEqual(paths)
   })
 
   it.each([{ removingWorkspace: 'removing' }, { creatingWorktree: true }])(
-    'does not add a project if another operation starts while the directory picker is open: %j',
+    'keeps the committed project without changing focus when another operation is running: %j',
     async (busy) => {
-      let finish!: (result: Result<string | null>) => void
+      let finish!: (result: Result<ProjectWorkspace | null>) => void
       vi.mocked(api.openProject).mockReturnValueOnce(
         new Promise((resolve) => {
           finish = resolve
@@ -102,9 +108,14 @@ describe('Project opening and grouping', () => {
       const opening = useWorkspace.getState().openProject()
       useWorkspace.setState(busy)
       const before = useWorkspace.getState()
-      finish({ ok: true, value: '/tmp/project' })
+      const workspace = baseWorkspace('/tmp/project')
+      finish({ ok: true, value: workspace })
       await opening
-      expect(useWorkspace.getState()).toEqual(before)
+      expect(useWorkspace.getState()).toEqual({
+        ...before,
+        projects: [workspace.projectPath],
+        workspaces: [workspace],
+      })
     },
   )
 
@@ -115,7 +126,7 @@ describe('Project opening and grouping', () => {
       store().newTerminal(i % 2 ? 'pi' : undefined)
     store().newTerminal('codex')
     expect(store().tabs).toHaveLength(MAX_TERMINALS)
-    vi.mocked(api.openProject).mockResolvedValue({ ok: true, value: '/tmp/second' })
+    vi.mocked(api.openProject).mockResolvedValue({ ok: true, value: baseWorkspace('/tmp/second') })
     await store().openProject()
     const workspace = currentWorkspace(store())!
     expect(workspace).toMatchObject({ projectPath: '/tmp/second', kind: 'local' })

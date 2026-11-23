@@ -4,7 +4,6 @@ import type { ComponentProps, RefObject } from 'react'
 import { revalidateLogic, useForm } from '@tanstack/react-form'
 import { workspaceFormSchema } from '@/features/workspace/dialogs/schemas'
 import { useWorkspace } from '@/state/workspace'
-import { unwrap } from '../../../../../shared/contracts'
 import type { WorktreeRecord, WorktreeState } from '../../../../../shared/contracts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -49,7 +48,6 @@ export function WorkspaceNameDialog({
       creatingWorktree: currentState.creatingWorktree,
       removeWorktree: currentState.removeWorktree,
       worktreeError: currentState.worktreeError,
-      orphanSessions: currentState.orphanSessions,
     })),
   )
   const [savingWorkspace, setSavingWorkspace] = useState(false)
@@ -244,46 +242,6 @@ export function WorkspaceNameDialog({
               )}
             </section>
           )}
-          {state.orphanSessions
-            .filter((session) => session.projectPath === workspaceDialog?.projectPath)
-            .map((session) => (
-              <div
-                key={session.id}
-                className="workspace-orphan-session flex flex-col gap-2 text-xs"
-              >
-                <p className="workspace-orphan-description text-destructive break-all">
-                  发现未关联的运行中终端：{abbreviateHomePath(session.cwd)}
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="workspace-orphan-close self-start"
-                  disabled={savingWorkspace || !!state.removingWorkspace || state.creatingWorktree}
-                  onClick={async () => {
-                    if (workspaceSavePending.current) return
-                    workspaceSavePending.current = true
-                    setSavingWorkspace(true)
-                    setWorkspaceSaveError(undefined)
-                    try {
-                      if (unwrap(await window.desktop.closeTerminal(session.id)))
-                        useWorkspace.setState((current) => ({
-                          orphanSessions: current.orphanSessions.filter(
-                            (entry) => entry.id !== session.id,
-                          ),
-                        }))
-                    } catch (error) {
-                      setWorkspaceSaveError((error as Error).message)
-                    } finally {
-                      workspaceSavePending.current = false
-                      setSavingWorkspace(false)
-                    }
-                  }}
-                >
-                  结束此终端
-                </Button>
-              </div>
-            ))}
           {workspaceSaveError && (
             <p role="alert" className="workspace-name-error text-destructive">
               {workspaceSaveError}

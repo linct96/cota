@@ -1,8 +1,14 @@
 import { event, extra, mocks, path, remove, target } from './ipc.fixture'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { realpath } from 'node:fs/promises'
 
 describe('Workspace and project removal IPC', () => {
-  it('keeps live Host projects discoverable even after recent-project eviction', async () => {
+  beforeEach(() => {
+    mocks.config.projects = [path]
+  })
+
+  it('keeps Host sessions outside the project list without adding their projects', async () => {
+    mocks.config.projects = []
     const session = {
       id: target.workspaceId,
       workspaceId: target.workspaceId,
@@ -19,13 +25,14 @@ describe('Workspace and project removal IPC', () => {
     expect(result).toEqual({
       ok: true,
       value: {
-        config: { ...mocks.config, recentProjects: [path] },
+        config: { ...mocks.config, projects: [] },
         sessions: [latest, { ...session, id: extra.workspaceId }],
         warning: undefined,
-        worktreeScans: { [path]: await mocks.scanWorktrees() },
+        worktreeScans: {},
       },
     })
-    expect(mocks.remember).toHaveBeenCalledExactlyOnceWith(path)
+    expect(mocks.addProject).not.toHaveBeenCalled()
+    expect(mocks.scanWorktrees).not.toHaveBeenCalled()
     expect(mocks.setScrollback).toHaveBeenCalledExactlyOnceWith(5000)
   })
 
@@ -36,9 +43,9 @@ describe('Workspace and project removal IPC', () => {
     })
     expect(mocks.closeProject).toHaveBeenCalledExactlyOnceWith(path)
     expect(mocks.closeProject.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.forget.mock.invocationCallOrder[0],
+      mocks.removeProject.mock.invocationCallOrder[0],
     )
-    expect(mocks.forget).toHaveBeenCalledExactlyOnceWith(path)
+    expect(mocks.removeProject).toHaveBeenCalledExactlyOnceWith(path)
     expect(mocks.closeWorkspace).not.toHaveBeenCalled()
     expect(mocks.confirm).not.toHaveBeenCalled()
   })
@@ -57,7 +64,7 @@ describe('Workspace and project removal IPC', () => {
       value: false,
     })
     expect(await mocks.handlers.get('terminal:create')!(event, extra)).toMatchObject({ ok: false })
-    expect(mocks.forget).not.toHaveBeenCalled()
+    expect(mocks.removeProject).not.toHaveBeenCalled()
     finish()
     expect(await pending).toEqual({ ok: true, value: true })
   })
@@ -68,7 +75,7 @@ describe('Workspace and project removal IPC', () => {
       ok: false,
       error: expect.stringContaining('项目仍保留'),
     })
-    expect(mocks.forget).not.toHaveBeenCalled()
+    expect(mocks.removeProject).not.toHaveBeenCalled()
     expect(await mocks.handlers.get('project:remove')!(event, path)).toEqual({
       ok: true,
       value: true,
@@ -80,7 +87,7 @@ describe('Workspace and project removal IPC', () => {
     async (value) => {
       expect(await mocks.handlers.get('project:remove')!(event, value)).toMatchObject({ ok: false })
       expect(mocks.closeProject).not.toHaveBeenCalled()
-      expect(mocks.forget).not.toHaveBeenCalled()
+      expect(mocks.removeProject).not.toHaveBeenCalled()
     },
   )
 
@@ -91,31 +98,36 @@ describe('Workspace and project removal IPC', () => {
       projectPath: target.projectPath,
       workspaceId: target.workspaceId,
     })
-    expect(mocks.forget).not.toHaveBeenCalled()
+    expect(mocks.removeProject).not.toHaveBeenCalled()
     expect(mocks.closeProject).not.toHaveBeenCalled()
   })
 
-  it('forgets the project only after closing its last workspace', async () => {
-    expect(await remove({ ...target, removeProject: true })).toEqual({ ok: true, value: true })
-    expect(mocks.closeWorkspace.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.forget.mock.invocationCallOrder[0],
-    )
-    expect(mocks.forget).toHaveBeenCalledExactlyOnceWith(path)
+  it('rejects removal of the last base workspace before ending terminals', async () => {
+    mocks.assertBaseWorkspaceRemovable.mockImplementationOnce(() => {
+      throw new Error('每个项目至少保留一个基础工作区。')
+    })
+    expect(await remove()).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('至少保留一个基础工作区'),
+    })
+    expect(mocks.closeWorkspace).not.toHaveBeenCalled()
+    expect(mocks.removeProject).not.toHaveBeenCalled()
   })
 
-  it('retains the last workspace when project persistence fails and allows retry', async () => {
-    mocks.forget.mockRejectedValueOnce(new Error('disk full'))
-    expect(await remove({ ...target, removeProject: true })).toEqual({
+  it('returns a project persistence failure and allows retry', async () => {
+    const removeProject = () => mocks.handlers.get('project:remove')!(event, path)
+    mocks.removeProject.mockRejectedValueOnce(new Error('disk full'))
+    expect(await removeProject()).toEqual({
       ok: false,
-      error: expect.stringContaining('工作区仍保留'),
+      error: expect.stringContaining('项目仍保留'),
     })
-    expect(await remove({ ...target, removeProject: true })).toEqual({ ok: true, value: true })
+    expect(await removeProject()).toEqual({ ok: true, value: true })
   })
 
   it('retains the workspace when process cleanup fails and allows retry', async () => {
     mocks.closeWorkspace.mockRejectedValueOnce(new Error('permission denied'))
     expect(await remove()).toEqual({ ok: false, error: expect.stringContaining('工作区仍保留') })
-    expect(mocks.forget).not.toHaveBeenCalled()
+    expect(mocks.removeProject).not.toHaveBeenCalled()
     expect(await remove()).toEqual({ ok: true, value: true })
   })
 
@@ -157,16 +169,30 @@ describe('Workspace and project removal IPC', () => {
   ])('rejects malformed targets before ending terminals: %j', async (value) => {
     expect(await remove(value)).toMatchObject({ ok: false })
     expect(mocks.closeWorkspace).not.toHaveBeenCalled()
-    expect(mocks.forget).not.toHaveBeenCalled()
+    expect(mocks.removeProject).not.toHaveBeenCalled()
   })
 
-  it('rejects invalid project-removal flags before ending terminals', async () => {
-    expect(await remove({ ...target, removeProject: 'true' })).toMatchObject({ ok: false })
-    expect(await remove({ projectPath: path, workspaceId: target.workspaceId })).toMatchObject({
-      ok: false,
-    })
-    expect(mocks.closeWorkspace).not.toHaveBeenCalled()
-    expect(mocks.forget).not.toHaveBeenCalled()
+  it('does not add projects when switching to an unmanaged path', async () => {
+    const select = mocks.handlers.get('project:select')!
+    const project = await realpath(process.cwd())
+    mocks.config.projects = [project]
+    expect(await select(event, project)).toMatchObject({ ok: true })
+    expect(await select(event, '/unmanaged')).toMatchObject({ ok: false })
+    expect(mocks.addProject).not.toHaveBeenCalled()
+  })
+
+  it('returns the persisted base workspace from the explicit add action', async () => {
+    const project = await realpath(process.cwd())
+    const workspace = {
+      id: target.workspaceId,
+      projectPath: project,
+      kind: 'local',
+      name: '工作区',
+    }
+    mocks.chooseFile.mockResolvedValueOnce({ canceled: false, filePaths: [project] })
+    mocks.addProject.mockResolvedValueOnce(workspace)
+    expect(await mocks.handlers.get('project:open')!(event)).toEqual({ ok: true, value: workspace })
+    expect(mocks.addProject).toHaveBeenCalledExactlyOnceWith(project)
   })
 
   it('rejects untrusted senders before ending terminals', async () => {

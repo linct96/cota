@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { useWorkspace } from '@/state/workspace'
 import type { ProjectWorkspace } from '../../../../../shared/contracts'
 import {
@@ -39,6 +39,7 @@ export function WorkspaceRemovalDialog({
     })),
   )
   const cancelWorkspaceRemoval = useRef<HTMLButtonElement | null>(null)
+  const [failed, setFailed] = useState(false)
   const projectToRemove = removal && !removal.workspace ? removal.projectPath : undefined
   const workspaceToRemove = removal?.workspace?.id
   const pendingWorkspace = removal?.workspace
@@ -51,6 +52,7 @@ export function WorkspaceRemovalDialog({
           return
         }
         if (!open) {
+          setFailed(false)
           onClose()
         }
       }}
@@ -66,11 +68,11 @@ export function WorkspaceRemovalDialog({
       >
         <AlertDialogHeader className="workspace-removal-header">
           <AlertDialogTitle className="workspace-removal-title">
-            {projectToRemove ? '删除项目？' : '删除工作区？'}
+            {projectToRemove ? '移除项目？' : '删除工作区？'}
           </AlertDialogTitle>
           <AlertDialogDescription className="workspace-removal-description">
             {projectToRemove
-              ? '将删除该项目的所有工作区并结束其中的终端和程序，终端输出不保留。不会删除本地文件。'
+              ? '将从管理列表移除项目，关闭其工作区和终端。不删除本地文件或 Git 分支。'
               : '将结束该工作区的所有终端和程序，终端输出不保留。不影响其他工作区或本地文件。'}
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -79,6 +81,11 @@ export function WorkspaceRemovalDialog({
             (pendingWorkspace &&
               `${folderName(pendingWorkspace.projectPath)} / ${pendingWorkspace.name}`)}
         </p>
+        {failed && (
+          <p className="workspace-removal-error text-xs text-destructive" role="alert">
+            操作未完成，部分终端可能已结束。请重试。
+          </p>
+        )}
         <AlertDialogFooter className="workspace-removal-footer">
           <AlertDialogCancel
             ref={cancelWorkspaceRemoval}
@@ -93,12 +100,15 @@ export function WorkspaceRemovalDialog({
             disabled={!!state.removingWorkspace}
             onClick={async () => {
               if (!removalDialog.open || state.removingWorkspace) return
-              if (projectToRemove) await state.removeProject(projectToRemove)
-              else if (workspaceToRemove) await state.removeWorkspace(workspaceToRemove)
-              onClose()
+              setFailed(false)
+              const removed = projectToRemove
+                ? await state.removeProject(projectToRemove)
+                : workspaceToRemove && (await state.removeWorkspace(workspaceToRemove))
+              if (removed) onClose()
+              else setFailed(true)
             }}
           >
-            {projectToRemove ? '删除项目' : '删除工作区'}
+            {projectToRemove ? '移除项目' : '删除工作区'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

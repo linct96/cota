@@ -15,7 +15,7 @@ export const projectGroupingSchema = z
         z.object({
           id: groupIdSchema,
           name: projectGroupNameSchema,
-          projects: z.array(z.string().min(1).max(32768)).max(20),
+          projects: z.array(z.string().min(1).max(32768)),
           collapsed: z.boolean(),
         }),
       )

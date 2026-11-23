@@ -9,7 +9,7 @@ const customSound = { path: '/tmp/提示音 sound.mp3' }
 const source = 'data:audio/mpeg;base64,SUQz'
 
 function notificationSession() {
-  mocks.config.recentProjects = [path]
+  mocks.config.projects = [path]
   const value = {
     id: randomUUID(),
     projectPath: path,

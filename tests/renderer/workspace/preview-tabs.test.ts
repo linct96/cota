@@ -535,7 +535,8 @@ describe('File and Git diff previews', () => {
     const { store, id, scm } = await prepareWorkspace()
     scm.openChanges(id)
     scm.closeChanges(id)
-    await store().removeWorkspace(id)
+    await store().newWorkspace(store().projects[0])
+    expect(await store().removeWorkspace(id)).toBe(true)
     const remaining = store().tabs
     store().shortcut('reopen-tab')
     expect(store().tabs).toBe(remaining)

@@ -72,7 +72,10 @@ describe('renderer confirmation IPC', () => {
       new Promise<void>((resolve) => (finishRemoval = resolve)),
     )
     mocks.detachAll.mockReturnValueOnce(new Promise<void>((resolve) => (finishDetach = resolve)))
+    mocks.config.projects = [target.projectPath]
     const removing = remove()
+    await vi.waitFor(() => expect(mocks.closeWorkspace).toHaveBeenCalledOnce())
+    mocks.flush.mockClear()
     quit()
     quit()
     let refreshed = false

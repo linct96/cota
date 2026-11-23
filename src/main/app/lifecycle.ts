@@ -13,7 +13,7 @@ import { forceStopTerminalHost } from '../host/host-client'
 import type { HostClient } from '../host/host-client'
 import type { AppRenderer } from './renderer'
 
-export type RemovalTarget = { projectPath: string; workspaceId?: string; removeProject: boolean }
+export type RemovalTarget = { projectPath: string; workspaceId?: string }
 
 export class AppLifecycle {
   startupError: Error | undefined

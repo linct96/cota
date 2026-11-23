@@ -8,7 +8,7 @@ import {
   worktreeTestRepository,
 } from './helpers/worktrees'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfigStore } from '../src/main/settings/config-store'
@@ -64,8 +64,14 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       expect(result.record.path).toBe(plan.path)
       expect(result.record.id).toBe(plan.id)
       expect(plan.path).toBe(join(root, '.cota-dev', 'worktrees', '项目-空格', '功能-工作区'))
-      const loaded = await new ConfigStore(join(root, 'config.json')).load()
-      expect(loaded.config.layout?.workspaces).toEqual([result.workspace])
+      const loaded = await new ConfigStore(
+        join(root, 'config.json'),
+        join(root, 'workspace.json'),
+      ).load()
+      expect(loaded.config.layout?.workspaces).toEqual([
+        expect.objectContaining({ kind: 'local', projectPath: repo }),
+        result.workspace,
+      ])
       expect(loaded.config.worktreeRecords).toEqual([result.record])
       await expect(
         manager.createWorktree({ ...input(repo, 'other'), planId: plan.id }),
@@ -163,12 +169,13 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       await expect(manager.withTerminalTarget(target, spawn)).rejects.toThrow()
       expect(spawn).not.toHaveBeenCalled()
     })
-    it('closes workspace metadata without deleting disk or provenance and safely reopens it', async () => {
+    it('removes project layout without deleting worktree provenance and safely relinks it', async () => {
       const { record, workspace } = await manager.createWorktree(input(repo))
-      await config.closeWorkspace(workspace.id)
+      await config.removeProject(repo)
       expect(config.snapshot().layout?.workspaces).toEqual([])
       expect(config.snapshot().worktreeRecords).toEqual([record])
       expect(await readFile(join(record.path, 'example.txt'), 'utf8')).toBe('initial\n')
+      const base = await config.addProject(repo)
       const reopened = await manager.linkWorktree(repo, record.path)
       expect(reopened.record).toEqual(record)
       expect(reopened.workspace.id).not.toBe(workspace.id)
@@ -180,7 +187,7 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
           activeTabs: {},
         }),
       ).rejects.toThrow('Main')
-      expect(config.snapshot().layout?.workspaces).toEqual([reopened.workspace])
+      expect(config.snapshot().layout?.workspaces).toEqual([base, reopened.workspace])
     })
     it('links external worktrees without granting deletion rights and never links the main directory', async () => {
       const external = join(root, 'mercury')
@@ -217,11 +224,13 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       expect(await service.listWorktrees(repo)).toHaveLength(1)
       expect(await git(repo, 'branch', '--list', 'feature/中文')).toContain('feature/中文')
       expect(config.snapshot().worktreeRecords).toEqual([])
-      expect(config.snapshot().layout?.workspaces).toEqual([])
-      const restored = new ConfigStore(join(root, 'config.json'))
+      expect(config.snapshot().layout?.workspaces).toEqual([
+        expect.objectContaining({ kind: 'local', projectPath: repo }),
+      ])
+      const restored = new ConfigStore(join(root, 'config.json'), join(root, 'workspace.json'))
       await restored.load()
-      await restored.forget(repo)
-      await restored.remember(repo)
+      await restored.removeProject(repo)
+      await restored.addProject(repo)
       const restarted = new WorktreeManager(restored, join(root, '.cota-dev', 'worktrees'))
       vi.spyOn(Math, 'random').mockReturnValue(0)
       expect(await restarted.suggestName(repo)).toEqual({
@@ -512,9 +521,16 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
         status: 'unavailable',
         error: 'temporary unavailable',
       })
+      const moved = join(root, 'moved-worktree')
+      const sessions = [{ ...session, cwd: record.path }]
+      await rename(record.path, moved)
+      expect((await manager.scanWorktrees(repo, sessions)).entries[0].status).toBe('missing')
       expect(config.snapshot().worktreeRecords).toEqual([record])
-      await rm(record.path, { recursive: true })
-      expect((await manager.scanWorktrees(repo)).entries[0].status).toBe('missing')
+      const target = { projectPath: repo, workspaceId: workspace.id }
+      await expect(manager.withTerminalTarget(target, (binding) => binding.cwd)).rejects.toThrow()
+      await rename(moved, record.path)
+      expect((await manager.scanWorktrees(repo, sessions)).entries[0].status).toBe('ready')
+      expect(await manager.withTerminalTarget(target, (binding) => binding.cwd)).toBe(record.path)
     }, 15000)
   })
 
@@ -601,21 +617,23 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
         (await manager.listWorktrees(repo)).find((entry) => entry.path === record.path),
       ).toMatchObject({ branch: 'changed', managedByCota: true })
       expect(config.snapshot().worktreeRecords[0].initialBranch).toBe('feature/中文')
-      const restored = await new ConfigStore(join(root, 'config.json')).load()
+      const restored = await new ConfigStore(
+        join(root, 'config.json'),
+        join(root, 'workspace.json'),
+      ).load()
       expect(restored.warning).toBeUndefined()
       expect(restored.config.worktreeRecords).toEqual([record])
       expect(restored.config.layout?.workspaces).toEqual([
+        expect.objectContaining({ kind: 'local', projectPath: repo }),
         expect.objectContaining({ kind: 'git-worktree', worktreeId: record.id }),
       ])
     })
-    it('keeps registry records when projects are evicted from recents or explicitly forgotten', async () => {
+    it('keeps registry records when a project is explicitly forgotten', async () => {
       const { record } = await manager.createWorktree(input(repo))
-      for (let index = 0; index < 21; index++) await config.remember(join(root, `recent-${index}`))
-      expect(config.snapshot().recentProjects).not.toContain(repo)
+      await config.removeProject(repo)
+      expect(config.snapshot().projects).not.toContain(repo)
       expect(config.snapshot().worktreeRecords).toEqual([record])
-      await config.forget(repo)
-      expect(config.snapshot().worktreeRecords).toEqual([record])
-      await config.remember(repo)
+      await config.addProject(repo)
       expect(
         (await manager.listWorktrees(repo)).find((entry) => entry.path === record.path)
           ?.managedByCota,
@@ -650,7 +668,7 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
     it('rejects unborn HEAD without overwriting data', async () => {
       const unborn = join(root, 'unborn')
       await init(unborn, false)
-      await config.remember(unborn)
+      await config.addProject(unborn)
       await expect(
         manager.createWorktree({ ...input(unborn), baseRef: 'HEAD' }),
       ).rejects.toMatchObject({ code: 'BASE_REF_NOT_FOUND' })
@@ -699,8 +717,9 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
         details: { gitState: 'created', operationId: expect.any(String), path: expect.any(String) },
       })
       const path = (failure as WorktreeError).details!.path!
-      const history = (await new ConfigStore(join(root, 'config.json')).load()).config
-        .worktreeNameHistory
+      const history = (
+        await new ConfigStore(join(root, 'config.json'), join(root, 'workspace.json')).load()
+      ).config.worktreeNameHistory
       expect(Object.values(history!).flat()).toContain(basename(path).toLowerCase())
       expect(await readFile(join(path, 'example.txt'), 'utf8')).toBe('initial\n')
       expect(await service.listWorktrees(repo)).toHaveLength(2)
@@ -776,10 +795,10 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
     it('serializes aliases of the same repository while allowing independent repositories to proceed', async () => {
       const other = join(root, 'second repo')
       await init(other)
-      await config.remember(other)
+      await config.addProject(other)
       const linked = join(root, 'same-repo')
       await git(repo, 'worktree', 'add', '-b', 'same-repo', linked)
-      await config.remember(linked)
+      await config.addProject(linked)
       let release!: () => void
       let started!: () => void
       const entered = new Promise<void>((resolve) => {
@@ -808,16 +827,16 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       const { record } = await manager.createWorktree(input(repo))
       const other = join(root, 'other', basename(repo))
       await init(other)
-      await config.remember(other)
+      await config.addProject(other)
       const otherCreated = await manager.createWorktree(input(other))
       expect(dirname(otherCreated.record.path)).toBe(
         `${dirname(record.path)}-${otherCreated.record.repoId.slice(0, 8)}`,
       )
-      await config.remember(record.path)
+      await config.addProject(record.path)
       const aliasCreated = await manager.createWorktree(input(record.path, 'alias'))
       expect(aliasCreated.record.path).toBe(`${record.path}-2`)
       expect(aliasCreated.record.repoId).toBe(record.repoId)
-      const restored = new ConfigStore(join(root, 'config.json'))
+      const restored = new ConfigStore(join(root, 'config.json'), join(root, 'workspace.json'))
       await restored.load()
       const restarted = new WorktreeManager(restored, join(root, '.cota-dev', 'worktrees'))
       const next = await restarted.createWorktree(input(other, 'next'))
@@ -845,9 +864,12 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       expect(await readFile(join(record.path, 'example.txt'), 'utf8')).toBe('initial\n')
     })
     it('isolates .cota-dev/.cota roots and never treats the other environment as managed', async () => {
-      const releaseConfig = new ConfigStore(join(root, 'release-config.json'))
+      const releaseConfig = new ConfigStore(
+        join(root, 'release-config.json'),
+        join(root, 'release-workspace.json'),
+      )
       await releaseConfig.load()
-      await releaseConfig.remember(repo)
+      await releaseConfig.addProject(repo)
       const release = new WorktreeManager(releaseConfig, join(root, '.cota', 'worktrees'))
       const devCreated = await manager.createWorktree(input(repo, 'dev-branch'))
       const released = await release.createWorktree(input(repo, 'release-branch'))
@@ -884,13 +906,13 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       await config.registerWorktree({ ...record, id: randomUUID(), path: repo, origin: 'created' })
       expect((await manager.listWorktrees(repo)).every((entry) => !entry.managedByCota)).toBe(true)
     })
-    it('does not start Git writes if a preserved old/invalid config prevents saving', async () => {
-      const file = join(root, 'old.json')
-      await writeFile(file, JSON.stringify({ ...DEFAULT_CONFIG, version: 1 }))
-      const blocked = new ConfigStore(file)
-      expect((await blocked.load()).warning).toContain('不自动迁移')
+    it('does not start Git writes if a preserved invalid config prevents saving', async () => {
+      const file = join(root, 'invalid.json')
+      await writeFile(file, JSON.stringify({ projects: null }))
+      const blocked = new ConfigStore(file, join(root, 'workspace.json'))
+      expect((await blocked.load()).warning).toContain('projects 项目列表无效')
       expect(blocked.snapshot()).toEqual(DEFAULT_CONFIG)
-      await expect(blocked.remember(repo)).rejects.toThrow('原文件已保留')
+      await expect(blocked.addProject(repo)).rejects.toThrow('原文件已保留')
       expect(await service.listWorktrees(repo)).toHaveLength(1)
     })
   })

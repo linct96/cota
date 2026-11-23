@@ -29,9 +29,6 @@ export const createWorktreeActions: StateCreator<
             }
           : undefined
       return {
-        projects: state.projects.includes(record.projectPath)
-          ? state.projects
-          : [...state.projects, record.projectPath],
         worktreeRecords: [
           ...state.worktreeRecords.filter((entry) => entry.id !== record.id),
           record,

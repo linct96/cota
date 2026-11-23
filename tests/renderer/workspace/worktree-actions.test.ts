@@ -123,7 +123,7 @@ describe('Worktree transactions and recovery', () => {
       value: {
         config: {
           ...structuredClone(DEFAULT_CONFIG),
-          recentProjects: [session.projectPath],
+          projects: [session.projectPath],
           worktreeRecords: [value.record],
           layout: {
             workspaces: [value.workspace],

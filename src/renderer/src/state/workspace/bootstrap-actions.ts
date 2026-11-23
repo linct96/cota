@@ -3,7 +3,6 @@ import { AGENT_PROVIDERS, unwrap } from '../../../../shared/contracts'
 import type { TerminalSession } from '../../../../shared/contracts'
 import type { StateCreator } from 'zustand'
 import type { TerminalTab, WorkspaceState } from './types'
-import { createWorkspace } from './workspace-actions'
 import { currentWorkspace, nextWorkspaceName } from './selectors'
 
 export const createBootstrapActions: StateCreator<
@@ -27,6 +26,7 @@ export const createBootstrapActions: StateCreator<
           const bound = workspaces.find((workspace) => workspace.id === session.workspaceId)
           const record = config.worktreeRecords.find((entry) => entry.id === session.worktreeId)
           if (
+            !config.projects.includes(session.projectPath) ||
             (bound &&
               (bound.projectPath !== session.projectPath ||
                 bound.kind !== session.workspaceKind)) ||
@@ -41,7 +41,6 @@ export const createBootstrapActions: StateCreator<
             orphanSessions.push(session)
             continue
           }
-          if (!config.recentProjects.includes(session.projectPath)) continue
           if (!workspaces.some((workspace) => workspace.id === session.workspaceId))
             workspaces.push({
               id: session.workspaceId,
@@ -82,9 +81,6 @@ export const createBootstrapActions: StateCreator<
         }
         const savedOrder = new Map(layout?.tabs.map((tab, index) => [tab.id, index]))
         tabs.sort((a, b) => (savedOrder.get(a.id) ?? Infinity) - (savedOrder.get(b.id) ?? Infinity))
-        for (const path of config.recentProjects)
-          if (!workspaces.some((workspace) => workspace.projectPath === path))
-            workspaces.push(createWorkspace(path))
         const activeTabs: Record<string, string> = {}
         for (const tab of tabs) {
           if (!activeTabs[tab.workspaceId] || layout?.activeTabs[tab.workspaceId] === tab.id)
@@ -100,7 +96,7 @@ export const createBootstrapActions: StateCreator<
           ready: true,
           bootstrapError: undefined,
           layoutLoaded: true,
-          projects: config.recentProjects,
+          projects: config.projects,
           projectGrouping: config.projectGrouping || { groups: [] },
           workspaces,
           selectedProject: tabs.some((tab) => tab.workspaceId === selectedWorkspace?.id)

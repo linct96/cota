@@ -61,7 +61,7 @@ export class WorktreeSetupService {
 
   definition(value: string): WorktreeSetupConfig {
     const path = absolutePath(value)
-    if (!this.config.snapshot().recentProjects.includes(path)) throw new Error('请先打开项目目录。')
+    if (!this.config.snapshot().projects.includes(path)) throw new Error('请先打开项目目录。')
     return this.config.snapshot().worktreeSetups?.[path] || { command: '', copyFiles: [] }
   }
 

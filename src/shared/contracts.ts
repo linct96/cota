@@ -98,8 +98,7 @@ export interface Preferences {
 }
 
 export interface AppConfig {
-  version: 2
-  recentProjects: string[]
+  projects: string[]
   projectGrouping?: ProjectGrouping
   preferences: Preferences
   layout?: WorkspaceLayout
@@ -448,10 +447,6 @@ export interface WorkspaceTarget {
   workspaceId: string
 }
 
-export interface RemoveWorkspace extends WorkspaceTarget {
-  removeProject: boolean
-}
-
 export type CreateTerminal = WorkspaceTarget &
   TerminalLaunch & {
     id: string
@@ -532,7 +527,7 @@ export interface DesktopAPI {
     }>
   >
   saveLayout: (layout: WorkspaceLayout) => Promise<Result<void>>
-  openProject: () => Promise<Result<string | null>>
+  openProject: () => Promise<Result<ProjectWorkspace | null>>
   changeProjectGrouping: (change: ProjectGroupingChange) => Promise<Result<ProjectGrouping>>
   selectProject: (path: string) => Promise<Result<void>>
   inspectRepository: (path: string) => Promise<Result<GitRepositoryInfo>>
@@ -588,7 +583,7 @@ export interface DesktopAPI {
   listWorkspaceOpeners: () => Promise<Result<WorkspaceOpener[]>>
   getWorkspaceOpenerIcons: (ids: string[]) => Promise<Result<Record<string, string>>>
   openWorkspaceWith: (path: string | WorkspaceTarget, openerId: string) => Promise<Result<void>>
-  removeWorkspace: (target: RemoveWorkspace) => Promise<Result<boolean>>
+  removeWorkspace: (target: WorkspaceTarget) => Promise<Result<boolean>>
   removeProject: (path: string) => Promise<Result<boolean>>
   getDefaultShell: () => Promise<Result<string>>
   savePreferences: (preferences: Preferences) => Promise<Result<Preferences>>
@@ -637,8 +632,7 @@ export interface DesktopAPI {
 
 export const MAX_TERMINALS = 50
 export const DEFAULT_CONFIG: AppConfig = {
-  version: 2,
-  recentProjects: [],
+  projects: [],
   worktreeRecords: [],
   preferences: {
     theme: 'system',

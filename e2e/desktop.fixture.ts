@@ -9,7 +9,10 @@ import electronBinary from 'electron'
 import { test as base, expect } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { DEFAULT_CONFIG } from '../src/shared/contracts'
-import type { AppConfig, TerminalSession } from '../src/shared/contracts'
+import type { TerminalSession } from '../src/shared/contracts'
+import type { ConfigFile } from '../src/main/settings/config-settings'
+import type { WorkspaceStateFile } from '../src/main/settings/config-store'
+import { appPaths } from '../src/main/app/paths'
 import { HostClient, hostDirectory } from '../src/main/host/host-client'
 import { HOST_PROTOCOL } from '../src/main/host/host-protocol'
 import { stopProcessTree } from '../src/main/system/process-tree'
@@ -47,7 +50,8 @@ export type Desktop = {
   readonly page: Page
   readonly electron: ElectronApplication
   git: (...args: string[]) => Promise<string>
-  config: () => Promise<AppConfig>
+  config: () => Promise<ConfigFile>
+  workspaceState: () => Promise<WorkspaceStateFile>
   sessions: () => Promise<TerminalSession[]>
   openProject: (path?: string | null) => Promise<void>
   terminalCommand: (command: string) => Promise<void>
@@ -63,6 +67,7 @@ export const test = base.extend<{ desktop: Desktop }>({
       const repo = join(root, 'sample-project')
       const configDirectory = join(home, '.cota-dev')
       const profile = join(root, 'profile', 'Cota Dev')
+      const files = appPaths(configDirectory, profile)
       const hostPath = hostDirectory(profile)
       const logs: string[] = []
       const rendererErrors: string[] = []
@@ -213,8 +218,8 @@ export const test = base.extend<{ desktop: Desktop }>({
           return electron
         },
         git,
-        config: async () =>
-          JSON.parse(await readFile(join(configDirectory, 'config.json'), 'utf8')),
+        config: async () => JSON.parse(await readFile(files.config, 'utf8')),
+        workspaceState: async () => JSON.parse(await readFile(files.workspaceState, 'utf8')),
         sessions: () => withHost((client) => client.request('list', [])),
         async openProject(path = repo) {
           if (path !== null) assert.ok(!relative(root, await realpath(path)).startsWith('..'))
@@ -296,16 +301,16 @@ export const test = base.extend<{ desktop: Desktop }>({
           )
           await chmod(file, 0o700)
         }
-        const config = structuredClone(DEFAULT_CONFIG)
-        Object.assign(config.preferences, {
-          shellPath: '/bin/bash',
-          shellName: 'Bash',
-          theme: 'light',
-          terminalGpuAcceleration: 'off',
-          notificationsEnabled: false,
-          preventSleep: false,
-        })
-        await writeFile(join(configDirectory, 'config.json'), JSON.stringify(config), {
+        const config: ConfigFile = {
+          projects: DEFAULT_CONFIG.projects,
+          settings: {
+            general: { preventSleep: false },
+            notifications: { enabled: false },
+            appearance: { theme: 'light' },
+            terminal: { shellPath: '/bin/bash', shellName: 'Bash', gpuAcceleration: 'off' },
+          },
+        }
+        await writeFile(files.config, JSON.stringify(config), {
           mode: 0o600,
         })
         await writeFile(join(repo, 'README.md'), 'COTA_ORIGINAL\n')
