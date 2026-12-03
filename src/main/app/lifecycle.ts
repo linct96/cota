@@ -79,9 +79,11 @@ export class AppLifecycle {
   }
 
   private async saveExitLayout(): Promise<void> {
-    const layout = await this.dependencies.renderer.captureExitLayout()
-    this.layoutSealed = true
     const config = this.dependencies.getConfig()
+    const layout = config?.canSaveLayout
+      ? await this.dependencies.renderer.captureExitLayout()
+      : undefined
+    this.layoutSealed = true
     if (layout !== undefined) await config?.saveLayout(layout)
     await config?.flush()
   }

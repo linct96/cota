@@ -143,7 +143,7 @@ if (!app.requestSingleInstanceLock()) {
       }
       const userData = app.getPath('userData')
       const paths = appPaths(configDirectory, userData)
-      config = new ConfigStore(paths.config, paths.workspaceState)
+      config = new ConfigStore(paths.config, paths.workspaceState, paths.legacyConfig)
       codeHosting = new CodeHostingService(
         config,
         sourceControl,

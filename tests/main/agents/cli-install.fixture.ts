@@ -20,7 +20,7 @@ export async function cliManagement() {
       return Promise.reject(cause)
     }
   })
-  const cacheFile = join(root, 'cota', 'cache', 'agent-cli.json')
+  const cacheFile = join(root, 'cache', 'agent-cli.json')
   const store = new AgentCliCacheStore(cacheFile)
   const publish = vi.fn()
   const agents = new AgentCliManagement(store, publish)

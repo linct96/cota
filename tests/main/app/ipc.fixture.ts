@@ -129,6 +129,7 @@ const mocks = vi.hoisted(() => {
     flush: vi.fn(),
     saveLayout: vi.fn(),
     shutdown: vi.fn(),
+    canSaveLayout: true,
     forceStopHost: vi.fn(),
     connectFailure: undefined as Error | undefined,
     disconnect: vi.fn(),
@@ -372,6 +373,9 @@ vi.mock('../../../src/main/settings/config-store', () => ({
     closeWorkspace = mocks.saveWorkspaceClosure
     saveLayout = mocks.saveLayout
     flush = mocks.flush
+    get canSaveLayout() {
+      return mocks.canSaveLayout
+    }
     snapshot = () => structuredClone(mocks.config)
     addProject = mocks.addProject
   },
@@ -483,6 +487,7 @@ beforeEach(() => {
   mocks.list.mockResolvedValue([])
   mocks.scanWorktrees.mockImplementation(() =>
     Promise.resolve({
+  mocks.canSaveLayout = true
       entries: [],
       external: [],
       repository: { status: 'nonGit', projectPath: path, error: 'not Git' },

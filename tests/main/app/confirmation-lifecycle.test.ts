@@ -251,6 +251,23 @@ describe('renderer confirmation IPC', () => {
     expect(mocks.closeCliInstalls).not.toHaveBeenCalled()
   })
 
+  it('quits without saving layout or stopping sessions when config could not be loaded', async () => {
+    mocks.canSaveLayout = false
+    quit()
+    await vi.waitFor(() => expect(mocks.quit).toHaveBeenCalledOnce())
+    expect(mocks.contents.send).not.toHaveBeenCalledWith(
+      'app:exit-layout-request',
+      expect.anything(),
+    )
+    expect(mocks.contents.send).not.toHaveBeenCalledWith('app:confirm', expect.anything())
+    expect(mocks.saveLayout).not.toHaveBeenCalled()
+    expect(mocks.flush).toHaveBeenCalled()
+    expect(mocks.detachAll).toHaveBeenCalledOnce()
+    expect(mocks.disconnect).toHaveBeenCalledOnce()
+    expect(mocks.shutdown).not.toHaveBeenCalled()
+    expect(mocks.forceStopHost).not.toHaveBeenCalled()
+  })
+
   it('captures and seals the final layout, defers late saves, and flushes after detach', async () => {
     let finishDetach!: () => void
     mocks.detachAll.mockReturnValueOnce(new Promise<void>((resolve) => (finishDetach = resolve)))

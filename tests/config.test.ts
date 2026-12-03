@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -433,6 +433,80 @@ describe('local JSON configuration', () => {
       expect(loaded.config.preferences.notificationsEnabled).toBe(false)
     },
   )
+
+  it.each(['profile', 'current'])(
+    'migrates v2 projects and Worktree bindings from the %s path',
+    async (location) => {
+      const legacy = join(root, 'legacy-config.json')
+      const projectPath = join(root, 'project')
+      const record = {
+        id: randomUUID(),
+        projectPath,
+        path: join(root, 'worktree'),
+        repoCommonDir: join(projectPath, '.git'),
+        repoId: 'a'.repeat(24),
+        origin: 'created',
+        registeredAt: new Date().toISOString(),
+      }
+      const base = { id: randomUUID(), kind: 'local', projectPath, name: 'Base' }
+      const worktree = {
+        id: randomUUID(),
+        kind: 'git-worktree',
+        projectPath,
+        name: 'Feature',
+        worktreeId: record.id,
+      }
+      const original = JSON.stringify({
+        version: 2,
+        recentProjects: [projectPath],
+        preferences: { ...DEFAULT_CONFIG.preferences, theme: 'dark' },
+        worktreeRecords: [record],
+        layout: { workspaces: [base, worktree], tabs: [], selectedWorkspaces: {}, activeTabs: {} },
+      })
+      await writeFile(location === 'profile' ? legacy : file, original)
+      const { config, warning } = await new ConfigStore(file, workspaceFile, legacy).load()
+      expect(warning).toBeUndefined()
+      expect(config.projects).toEqual([projectPath])
+      expect(config.preferences.theme).toBe('dark')
+      expect(config.worktreeRecords).toEqual([record])
+      expect(config.layout?.workspaces).toEqual([base, worktree])
+      const backup =
+        location === 'profile'
+          ? legacy
+          : join(
+              root,
+              (await readdir(root)).find((name) => name.startsWith('config.json.v2-'))!,
+            )
+      expect(await readFile(backup, 'utf8')).toBe(original)
+      expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+        projects: [projectPath],
+        settings: { appearance: { theme: 'dark' } },
+      })
+      expect((await new ConfigStore(file, workspaceFile, legacy).load()).config).toEqual(config)
+    },
+  )
+
+  it('does not overwrite or mix in old layout when a new workspace state already exists', async () => {
+    const projectPath = join(root, 'project')
+    const oldWorkspace = { id: randomUUID(), kind: 'local', projectPath, name: 'Old layout' }
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 2,
+        recentProjects: [projectPath],
+        preferences: DEFAULT_CONFIG.preferences,
+        worktreeRecords: [],
+        layout: { workspaces: [oldWorkspace], tabs: [], selectedWorkspaces: {}, activeTabs: {} },
+      }),
+    )
+    await mkdir(join(root, 'state'))
+    const current = JSON.stringify({ worktree: [] })
+    await writeFile(workspaceFile, current)
+    const { config, warning } = await new ConfigStore(file, workspaceFile).load()
+    expect(warning).toBeUndefined()
+    expect(config.layout?.workspaces[0].id).not.toBe(oldWorkspace.id)
+    expect(await readFile(workspaceFile, 'utf8')).toBe(current)
+  })
 
   it('reads projects and drops obsolete config fields on save, not on load', async () => {
     const projects = ['/tmp/中文 项目']
@@ -927,6 +1001,7 @@ describe('local JSON configuration', () => {
       await writeFile(path, text)
       const blocked = new ConfigStore(file, workspaceFile)
       expect((await blocked.load()).warning).toContain(path)
+      expect(blocked.canSaveLayout).toBe(false)
       expect(blocked.snapshot().projects).toEqual(path === file ? [] : ['/tmp/p'])
       await expect(blocked.saveLayout(layout)).rejects.toThrow('原文件已保留')
       expect(await readFile(path, 'utf8')).toBe(text)

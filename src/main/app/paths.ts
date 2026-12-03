@@ -8,10 +8,11 @@ export function accountPaths(configDirectory: string) {
 }
 
 export function appPaths(configDirectory: string, userData: string) {
-  const cache = join(userData, 'cota', 'cache')
-  const state = join(userData, 'cota', 'state')
+  const cache = join(userData, 'cache')
+  const state = join(userData, 'state')
   return {
     config: join(configDirectory, 'config.json'),
+    legacyConfig: join(userData, 'config.json'),
     accounts: accountPaths(configDirectory),
     modelPricing: join(configDirectory, 'model-pricing.json'),
     worktrees: join(configDirectory, 'worktrees'),

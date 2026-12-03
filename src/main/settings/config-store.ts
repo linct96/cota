@@ -1,4 +1,13 @@
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import {
+  constants,
+  copyFile,
+  link,
+  mkdir,
+  readFile,
+  rename,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -23,6 +32,7 @@ import type {
   WorktreeRecord,
 } from '../../shared/contracts'
 import { absolutePath, workspaceLayout, worktreeNameHistory, worktreeRecords } from '../validation'
+import { preferences as readLegacyPreferences } from '../validation/preferences'
 import { readConfigSettings, writeConfigSettings } from './config-settings'
 import type { ConfigFile } from './config-settings'
 
@@ -41,17 +51,21 @@ async function readJson(file: string): Promise<unknown> {
   }
 }
 
-async function writeJson(file: string, value: ConfigFile | WorkspaceStateFile): Promise<void> {
+async function writeJson(
+  file: string,
+  value: ConfigFile | WorkspaceStateFile,
+  createOnly = false,
+): Promise<void> {
   const temp = `${file}.${randomUUID()}.tmp`
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   try {
     await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-    await rename(temp, file)
-  } catch (error) {
+    if (createOnly) await link(temp, file)
+    else await rename(temp, file)
+  } finally {
     await unlink(temp).catch((cause: NodeJS.ErrnoException) => {
       if (cause.code !== 'ENOENT') console.warn('未能清理临时配置文件。', cause)
     })
-    throw error
   }
 }
 
@@ -66,15 +80,36 @@ export class ConfigStore {
   constructor(
     private readonly file: string,
     private readonly workspaceFile: string,
+    private readonly legacyFile?: string,
   ) {}
 
   async load(): Promise<{ config: AppConfig; warning?: string }> {
+    let source = this.file
     try {
-      const { config, settings } = await this.readConfig()
+      let value = await readJson(source)
+      if (value === undefined && this.legacyFile) {
+        source = this.legacyFile
+        value = await readJson(source)
+      }
+      const { config, settings, legacy } = this.readConfig(value)
+      if (legacy || (value !== undefined && source !== this.file)) {
+        const {
+          layout,
+          worktreeRecords: worktree,
+          preferences: _preferences,
+          ...configFile
+        } = config
+        // Commit the split state first, so retrying after an interruption still has the old config.
+        if (legacy && (await readJson(this.workspaceFile)) === undefined)
+          await writeJson(this.workspaceFile, { layout, worktree }, true)
+        if (source === this.file)
+          await copyFile(source, `${source}.v2-${randomUUID()}.bak`, constants.COPYFILE_EXCL)
+        await writeJson(this.file, { ...configFile, settings }, source !== this.file)
+      }
       this.config = config
       this.savedSettings = settings
     } catch (error) {
-      this.loadError = this.readWarning(this.file, error)
+      this.loadError = this.readWarning(source, error)
       return { config: this.snapshot(), warning: this.loadError }
     }
 
@@ -86,7 +121,7 @@ export class ConfigStore {
           throw new Error('工作区状态不是对象')
         const { worktree, layout } = value as Record<keyof WorkspaceStateFile, unknown>
         const records = worktreeRecords(worktree)
-        if (layout !== undefined) next.layout = workspaceLayout(layout, undefined, records)
+        next.layout = layout === undefined ? undefined : workspaceLayout(layout, undefined, records)
         next.worktreeRecords = records
       }
     } catch (error) {
@@ -121,17 +156,28 @@ export class ConfigStore {
     return workspace
   }
 
-  private async readConfig(): Promise<{ config: AppConfig; settings?: unknown }> {
-    const value = await readJson(this.file)
+  private readConfig(value: unknown): {
+    config: AppConfig
+    settings?: ConfigFile['settings']
+    legacy?: boolean
+  } {
     if (value === undefined) return { config: structuredClone(DEFAULT_CONFIG) }
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('配置不是对象')
-    const data = value as Record<keyof ConfigFile, unknown>
-    if (!Array.isArray(data.projects)) throw new Error('配置的 projects 项目列表无效。')
+    const data = value as Record<string, unknown>
+    const legacy =
+      data.projects === undefined && data.version === 2 && Array.isArray(data.recentProjects)
+    const projects = legacy ? data.recentProjects : data.projects
+    if (!Array.isArray(projects)) throw new Error('配置的 projects 项目列表无效。')
+    const preferences = legacy
+      ? readLegacyPreferences(data.preferences)
+      : readConfigSettings(data.settings)
     const next: AppConfig = {
-      projects: [...new Set(data.projects.map(absolutePath))],
-      preferences: readConfigSettings(data.settings),
-      worktreeRecords: [],
+      projects: [...new Set(projects.map(absolutePath))],
+      preferences,
+      worktreeRecords: legacy ? worktreeRecords(data.worktreeRecords) : [],
     }
+    if (legacy && data.layout !== undefined)
+      next.layout = workspaceLayout(data.layout, next.projects, next.worktreeRecords)
     if (data.projectGrouping !== undefined) {
       const grouping = projectGroupingSchema.parse(data.projectGrouping)
       for (const group of grouping.groups) group.projects = group.projects.map(absolutePath)
@@ -162,7 +208,10 @@ export class ConfigStore {
         .parse(data.codeHostingPendingCreates)
     if (data.worktreeNameHistory !== undefined)
       next.worktreeNameHistory = worktreeNameHistory(data.worktreeNameHistory)
-    return { config: next, settings: data.settings }
+    const settings = legacy
+      ? writeConfigSettings(preferences, DEFAULT_CONFIG.preferences, undefined)
+      : (data.settings as ConfigFile['settings'])
+    return { config: next, settings, legacy }
   }
 
   snapshot(): AppConfig {
@@ -383,6 +432,10 @@ export class ConfigStore {
     )
     if (!layout.workspaces.some((entry) => entry.projectPath === layout.selectedProject))
       layout.selectedProject = undefined
+  }
+
+  get canSaveLayout(): boolean {
+    return !this.loadError && !this.workspaceLoadError
   }
 
   assertWritable(): void {
