@@ -11,6 +11,7 @@ import {
 import type { TerminalTab } from '../../../src/renderer/src/state/workspace'
 
 import { useSourceControl } from '../../../src/renderer/src/state/source-control-store'
+import { workspaceAgentTabs } from '../../../src/renderer/src/state/workspace/selectors'
 import { gitFileKey } from '../../../src/shared/source-control'
 
 async function prepareSplitGroup() {
@@ -91,7 +92,6 @@ async function prepareSplitPriority() {
 }
 
 describe('Terminal tabs and split panes', () => {
-  it('creates split panes in one tab and persists the resized layout', async () => {
   it('restores input eligibility after attach failure without requiring a newer Agent revision', async () => {
     const store = () => useWorkspace.getState()
     await store().bootstrap()
@@ -104,6 +104,7 @@ describe('Terminal tabs and split panes', () => {
     expect(store().tabs[0]).toMatchObject({ status: 'running', error: undefined, agentRevision: 7 })
   })
 
+  it('creates split panes in one tab and persists the resized layout', async () => {
     const store = () => useWorkspace.getState()
     const splitShortcuts = ['split-terminal', 'split-terminal-down'] as const
     await store().bootstrap()
@@ -179,6 +180,23 @@ describe('Terminal tabs and split panes', () => {
     expect(store().activeTabs[a.workspaceId]).toBe(c.id)
     expect(order()).toEqual([`terminal:${a.id}`])
     expect(vi.mocked(api.saveLayout).mock.calls.at(-1)![0].terminalLayouts).toEqual(layout)
+  })
+
+  it('flattens sidebar agents in tab order and then split pane order', async () => {
+    const { store, a, b, c, order } = await prepareSplitGroup()
+    store().updateTab(b.id, { provider: 'codex' })
+    store().updateTab(c.id, { provider: 'codex' })
+    store().newTerminal()
+    const outside = store().newTerminal('codex')!
+    const agentIds = () => workspaceAgentTabs(store(), a.workspaceId, order()).map((tab) => tab.id)
+
+    expect(agentIds()).toEqual([c.id, b.id, outside])
+
+    store().reorderTab(a.workspaceId, outside, 0)
+    expect(agentIds()).toEqual([outside, c.id, b.id])
+
+    expect(store().swapTerminalPanes(b.id, c.id)).toBe(true)
+    expect(agentIds()).toEqual([outside, b.id, c.id])
   })
 
   it('rejects swaps while maximized, across tabs, or onto the same pane', async () => {

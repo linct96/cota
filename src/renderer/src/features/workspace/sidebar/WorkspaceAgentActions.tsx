@@ -2,6 +2,8 @@ import { memo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useRouter } from '@tanstack/react-router'
 import { useWorkspace } from '@/state/workspace'
+import { workspaceAgentTabs } from '@/state/workspace/selectors'
+import { EMPTY_SOURCE_CONTROL, useSourceControl } from '@/state/source-control-store'
 import type { ProjectWorkspace } from '../../../../../shared/contracts'
 import { DotStatus } from '@/components/DotStatus'
 import { AgentIcon } from '@/features/agents/components/AgentIcon'
@@ -33,13 +35,11 @@ export const WorkspaceAgentActions = memo(function WorkspaceAgentActions({
   )
   const router = useRouter()
   const path = workspace.projectPath
+  const tabOrder = useSourceControl(
+    (currentState) => (currentState.sessions[workspace.id] || EMPTY_SOURCE_CONTROL).tabOrder,
+  )
   const workspaceAgents = useWorkspace(
-    useShallow((currentState) =>
-      currentState.tabs.filter(
-        (tab) =>
-          tab.workspaceId === workspace.id && (tab.kind === 'agent' || tab.provider || tab.agent),
-      ),
-    ),
+    useShallow((currentState) => workspaceAgentTabs(currentState, workspace.id, tabOrder)),
   )
   if (!workspaceAgents.length) return null
   return (

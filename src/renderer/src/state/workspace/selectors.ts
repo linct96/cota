@@ -38,6 +38,31 @@ export function terminalTabId(state: Pick<WorkspaceState, 'terminalLayouts'>, id
   )
 }
 
+export function workspaceAgentTabs(
+  state: Pick<WorkspaceState, 'tabs' | 'terminalLayouts'>,
+  workspaceId: string,
+  tabOrder: string[],
+): TerminalTab[] {
+  const agents = new Map(
+    state.tabs
+      .filter(
+        (tab) =>
+          tab.workspaceId === workspaceId && (tab.kind === 'agent' || tab.provider || tab.agent),
+      )
+      .map((tab) => [tab.id, tab]),
+  )
+  if (!agents.size) return []
+  return tabOrder.flatMap((key) => {
+    if (!key.startsWith('terminal:')) return []
+    const id = key.slice('terminal:'.length)
+    const group = state.terminalLayouts.find((layout) => layout.id === id)
+    return (group ? terminalPaneIds(group.root) : [id]).flatMap((paneId) => {
+      const agent = agents.get(paneId)
+      return agent ? [agent] : []
+    })
+  })
+}
+
 export function terminalTabs(
   state: Pick<WorkspaceState, 'tabs' | 'terminalLayouts' | 'closingTerminalTabs'>,
 ): (TerminalTab & { indicatorTab?: TerminalTab })[] {
