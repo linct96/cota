@@ -37,7 +37,7 @@ export interface HostingAdapter {
   checks: (
     scope: ReviewScope,
     review: HostedReview,
-  ) => Promise<Pick<HostedReview, 'checks' | 'pipeline'>>
+  ) => Promise<Pick<HostedReview, 'checks' | 'pipeline' | 'conflictState'>>
   preMergePipeline: (
     scope: ReviewScope,
     review: HostedReview,

@@ -10,6 +10,7 @@ import type {
   HostingBranch,
   HostingCheckState,
   HostingComparison,
+  HostingConflictState,
   HostingRepository,
 } from '../../shared/code-hosting'
 
@@ -23,6 +24,8 @@ const pullSchema = z.object({
   title: z.string(),
   draft: z.boolean().optional(),
   state: z.enum(['open', 'closed']),
+  mergeable: z.boolean().nullish(),
+  mergeable_state: z.string().nullish(),
   created_at: z.string(),
   updated_at: z.string(),
   merged_at: z.string().nullable(),
@@ -114,6 +117,20 @@ function pipelineStatus(checks: HostingCheckState) {
   return checks === 'failure' ? 'failed' : checks
 }
 
+function conflictState(pull: {
+  state?: 'open' | 'closed'
+  merged_at?: string | null
+  mergeable?: boolean | null
+  mergeable_state?: string | null
+}): HostingConflictState | undefined {
+  if (pull.merged_at || (pull.state && pull.state !== 'open')) return undefined
+  const mergeableState = pull.mergeable_state?.toLowerCase()
+  if (mergeableState === 'dirty' || pull.mergeable === false) return 'conflict'
+  if (pull.mergeable === null || mergeableState === 'unknown') return 'checking'
+  if (pull.mergeable === true) return 'none'
+  return undefined
+}
+
 function review(scope: ReviewScope, pull: Pull): HostedReview {
   if (
     pull.head.repo?.id !== scope.sourceInfo.id ||
@@ -121,11 +138,13 @@ function review(scope: ReviewScope, pull: Pull): HostedReview {
     pull.head.ref !== scope.branch
   )
     throw new Error('PR 的来源仓库或分支与所选来源不匹配。')
+  const conflict = conflictState(pull)
   return {
     number: pull.number,
     title: pull.title,
     draft: pull.draft || false,
     state: pull.merged_at ? 'merged' : pull.state === 'open' ? 'open' : 'closed',
+    ...(conflict ? { conflictState: conflict } : {}),
     sourceBranch: pull.head.ref,
     targetBranch: pull.base.ref,
     head: pull.head.sha,
@@ -329,8 +348,28 @@ export class GitHubAdapter implements HostingAdapter {
         ),
       ).commit.sha
   }
-  checks(scope: ReviewScope, current: HostedReview) {
-    return this.commitChecks(scope.source, current.head)
+  async checks(
+    scope: ReviewScope,
+    current: HostedReview,
+  ): Promise<Pick<HostedReview, 'checks' | 'pipeline' | 'conflictState'>> {
+    const [result, pull] = await Promise.all([
+      this.commitChecks(scope.source, current.head),
+      this.request(scope.target, `${endpoint(scope.target)}/pulls/${current.number}`)
+        .then((response) =>
+          z
+            .object({
+              state: z.enum(['open', 'closed']).optional(),
+              merged_at: z.string().nullable().optional(),
+              head: z.object({ sha: z.string() }),
+              mergeable: z.boolean().nullish(),
+              mergeable_state: z.string().nullish(),
+            })
+            .parse(response),
+        )
+        .catch(() => undefined),
+    ])
+    const conflict = pull?.head.sha === current.head ? conflictState(pull) : undefined
+    return conflict ? { ...result, conflictState: conflict } : result
   }
   async preMergePipeline(scope: ReviewScope, current: HostedReview) {
     const mergedAt = Date.parse(current.mergedAt ?? '')

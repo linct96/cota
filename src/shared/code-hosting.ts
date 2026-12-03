@@ -70,11 +70,13 @@ export function resolveTargetBranchRef(
 }
 
 export type HostingCheckState = 'pending' | 'running' | 'success' | 'failure' | 'unknown' | 'none'
+export type HostingConflictState = 'none' | 'conflict' | 'checking' | 'unknown'
 export interface HostedReview {
   number: number
   title: string
   draft: boolean
   state: 'open' | 'merged' | 'closed'
+  conflictState?: HostingConflictState
   sourceBranch: string
   targetBranch: string
   head: string

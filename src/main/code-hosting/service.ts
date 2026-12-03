@@ -522,6 +522,8 @@ export class CodeHostingService {
       if (current.state === 'merged') return current
       if (current.state !== 'open' || current.draft)
         throw new Error('只能合并开放且非草稿的评审，请刷新或在网页处理。')
+      if (current.conflictState === 'conflict')
+        throw new Error('当前评审存在合并冲突，请先解决冲突后再合并。')
       if ((await this.context(cwd)).key !== input.key)
         throw new Error('合并前仓库或远端已改变，请刷新后重试。')
       if ((await adapter.account(scope.source)) !== account)

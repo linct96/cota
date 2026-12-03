@@ -15,11 +15,13 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   LoaderCircle,
+  TriangleAlert,
   Upload,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { HostedPipeline, HostedReview } from '../../../../../shared/code-hosting'
 import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { HostedReviewStatus, formatReviewRelativeTime } from './HostedReviewStatus'
@@ -256,9 +258,53 @@ export function HostedReviewDetails({
   const mergedAt =
     review.mergedAt && Number.isFinite(Date.parse(review.mergedAt)) ? review.mergedAt : undefined
   const mergedTime = mergedAt ? formatDateTime(mergedAt) : undefined
+  const hasConflicts = review.state === 'open' && review.conflictState === 'conflict'
   const canMerge = review.state === 'open' && !review.draft
   const checksFailed = review.checks === 'failure'
   const sectionTitle = review.state === 'open' ? '合并就绪检查' : '状态详情'
+
+  function renderConflictNode() {
+    if (review.conflictState === 'conflict') {
+      return (
+        <TimelineNode
+          icon={<TriangleAlert className="size-3.5 text-destructive" aria-hidden="true" />}
+        >
+          <div className="hosted-review-conflict flex items-center justify-between gap-2 text-xs text-destructive">
+            <span className="hosted-review-conflict-text min-w-0 truncate font-medium">
+              存在合并冲突
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="hosted-review-conflict-resolve h-5.5 shrink-0 px-1.5 text-2xs text-foreground"
+              disabled={disabled}
+              onClick={onOpen}
+            >
+              去解决
+            </Button>
+          </div>
+        </TimelineNode>
+      )
+    }
+    if (review.conflictState === 'checking') {
+      return (
+        <TimelineNode
+          icon={
+            <LoaderCircle
+              className="size-3.5 text-(--dot-status-working) motion-safe:animate-spin"
+              aria-hidden="true"
+            />
+          }
+        >
+          <div className="hosted-review-conflict-checking py-0.5 text-xs text-app-muted-foreground">
+            <span className="truncate">合并冲突检测中…</span>
+          </div>
+        </TimelineNode>
+      )
+    }
+    return null
+  }
 
   function renderChecksNode() {
     if (review.checks === 'success') {
@@ -378,6 +424,8 @@ export function HostedReviewDetails({
             )}
           </TimelineNode>
 
+          {renderConflictNode()}
+
           {review.pipeline ? (
             <ReviewPipeline key={review.url} pipeline={review.pipeline} mode="live" />
           ) : (
@@ -444,8 +492,8 @@ export function HostedReviewDetails({
                       className="hosted-review-author truncate font-mono"
                       title={review.authorUsername}
                     >
-                      <span className="hosted-review-author-label sr-only">发起人：</span>
-                      @${review.authorUsername}
+                      <span className="hosted-review-author-label sr-only">发起人：</span>@
+                      {review.authorUsername}
                     </span>
                   )}
                   {review.authorUsername && mergedTime && (
@@ -507,6 +555,12 @@ export function HostedReviewDetails({
         <div className="hosted-review-details-meta-top flex min-w-0 items-center justify-between gap-2">
           <div className="hosted-review-details-status flex min-w-0 flex-wrap items-center gap-1.5">
             <HostedReviewStatus review={review} />
+            {hasConflicts && (
+              <Badge variant="destructive" className="hosted-review-conflict-badge shrink-0">
+                <TriangleAlert className="hosted-review-conflict-badge-icon" aria-hidden="true" />
+                有冲突
+              </Badge>
+            )}
             <span className="hosted-review-details-number font-mono text-2xs text-muted-foreground tabular-nums">
               #{review.number}
             </span>
@@ -575,10 +629,15 @@ export function HostedReviewDetails({
           {canMerge ? (
             <Button
               type="button"
-              variant={checksFailed ? 'outline' : 'default'}
+              variant={hasConflicts || checksFailed ? 'outline' : 'default'}
               className="hosted-review-details-merge min-w-0 flex-1"
-              disabled={disabled || !review.head}
-              aria-label={`合并 ${label} #${review.number}`}
+              disabled={disabled || !review.head || hasConflicts}
+              aria-label={
+                hasConflicts
+                  ? `${label} #${review.number} 存在合并冲突，无法合并`
+                  : `合并 ${label} #${review.number}`
+              }
+              title={hasConflicts ? '存在合并冲突，请先解决冲突后再合并' : undefined}
               onClick={onMerge}
             >
               <GitMerge
@@ -587,7 +646,11 @@ export function HostedReviewDetails({
                 aria-hidden="true"
               />
               <span className="truncate tabular-nums">
-                {checksFailed ? '忽略检查并合并' : `合并 ${label} #${review.number}`}
+                {hasConflicts
+                  ? '存在冲突，无法合并'
+                  : checksFailed
+                    ? '忽略检查并合并'
+                    : `合并 ${label} #${review.number}`}
               </span>
             </Button>
           ) : (

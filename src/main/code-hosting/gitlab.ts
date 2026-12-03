@@ -10,6 +10,7 @@ import type {
   HostingBranch,
   HostingCheckState,
   HostingComparison,
+  HostingConflictState,
   HostingRepository,
 } from '../../shared/code-hosting'
 
@@ -19,6 +20,9 @@ const mergeSchema = z.object({
   draft: z.boolean().optional(),
   work_in_progress: z.boolean().optional(),
   state: z.enum(['opened', 'locked', 'merged', 'closed']),
+  has_conflicts: z.boolean().nullish(),
+  detailed_merge_status: z.string().nullish(),
+  merge_status: z.string().nullish(),
   created_at: z.string(),
   updated_at: z.string(),
   merged_at: z.string().nullable(),
@@ -79,6 +83,30 @@ const pipelineStagesQuery = `query($path: ID!, $iid: ID!, $after: String) {
     }
   }
 }`
+const checkingMergeStatuses = new Set([
+  'checking',
+  'unchecked',
+  'preparing',
+  'cannot_be_merged_recheck',
+])
+function conflictState(merge: {
+  state?: 'opened' | 'locked' | 'merged' | 'closed'
+  has_conflicts?: boolean | null
+  detailed_merge_status?: string | null
+  merge_status?: string | null
+}): HostingConflictState | undefined {
+  if (merge.state && merge.state !== 'opened' && merge.state !== 'locked') return undefined
+  const detailed = merge.detailed_merge_status?.toLowerCase()
+  const legacy = merge.merge_status?.toLowerCase()
+  if (detailed === 'conflict') return 'conflict'
+  if (detailed ? checkingMergeStatuses.has(detailed) : legacy && checkingMergeStatuses.has(legacy))
+    return 'checking'
+  if (merge.has_conflicts === true) return 'conflict'
+  if (merge.has_conflicts === false) return 'none'
+  if (legacy === 'cannot_be_merged') return 'conflict'
+  if (legacy === 'can_be_merged') return 'none'
+  return undefined
+}
 const endpoint = (repository: HostingRepository) =>
   `projects/${encodeURIComponent(repository.path)}`
 function review(scope: ReviewScope, merge: z.infer<typeof mergeSchema>): HostedReview {
@@ -88,11 +116,13 @@ function review(scope: ReviewScope, merge: z.infer<typeof mergeSchema>): HostedR
     merge.source_branch !== scope.branch
   )
     throw new Error('MR 的来源项目或分支与所选来源不匹配。')
+  const conflict = conflictState(merge)
   return {
     number: merge.iid,
     title: merge.title,
     draft: merge.draft || merge.work_in_progress || false,
     state: merge.state === 'merged' ? 'merged' : merge.state === 'closed' ? 'closed' : 'open',
+    ...(conflict ? { conflictState: conflict } : {}),
     sourceBranch: merge.source_branch,
     targetBranch: merge.target_branch,
     head: merge.sha || '',
@@ -403,11 +433,17 @@ export class GitLabAdapter implements HostingAdapter {
   }
   private async readHeadPipeline(scope: ReviewScope, current: HostedReview) {
     return z
-      .object({ sha: z.string().nullish(), head_pipeline: pipelineSchema.nullish() })
+      .object({
+        sha: z.string().nullish(),
+        head_pipeline: pipelineSchema.nullish(),
+        has_conflicts: z.boolean().nullish(),
+        detailed_merge_status: z.string().nullish(),
+        merge_status: z.string().nullish(),
+      })
       .parse(
         await this.request(
           scope.target,
-          `${endpoint(scope.target)}/merge_requests/${current.number}`,
+          `${endpoint(scope.target)}/merge_requests/${current.number}${current.state === 'open' ? '?with_merge_status_recheck=true' : ''}`,
         ),
       )
   }
@@ -434,22 +470,25 @@ export class GitLabAdapter implements HostingAdapter {
   async checks(
     scope: ReviewScope,
     current: HostedReview,
-  ): Promise<Pick<HostedReview, 'checks' | 'pipeline'>> {
+  ): Promise<Pick<HostedReview, 'checks' | 'pipeline' | 'conflictState'>> {
     const data = await this.readHeadPipeline(scope, current)
     if (data.sha && data.sha !== current.head) return { checks: 'unknown' }
+    const conflict = conflictState(data)
+    const conflictPatch = conflict ? { conflictState: conflict } : {}
     const pipeline = data.head_pipeline
-    if (!pipeline) return { checks: 'none' }
+    if (!pipeline) return { checks: 'none', ...conflictPatch }
     if (
       pipeline.sha !== current.head &&
       !(data.sha === current.head && this.isMergeRef(pipeline, current))
     )
-      return { checks: 'unknown' }
+      return { checks: 'unknown', ...conflictPatch }
     return {
       checks: pipelineCheckStates.get(pipeline.status) ?? 'unknown',
       pipeline: await this.pipelineWithStages(
         pipeline,
         this.pipelineRepository(scope, pipeline.project_id),
       ),
+      ...conflictPatch,
     }
   }
   async create(scope: ReviewScope, input: CreateHostedReview) {
