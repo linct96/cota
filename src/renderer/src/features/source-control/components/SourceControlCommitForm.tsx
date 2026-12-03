@@ -176,6 +176,7 @@ export function SourceControlCommitForm({
                     aria-describedby={
                       [
                         generation.state !== 'idle' && `commit-description-${workspace.id}`,
+                        generation.feedback?.error && `commit-generation-error-${workspace.id}`,
                         invalid && `commit-error-${workspace.id}`,
                       ]
                         .filter(Boolean)
@@ -200,6 +201,14 @@ export function SourceControlCommitForm({
                         : '正在停止生成…'}
                     </FieldDescription>
                   )}
+                  {generation.feedback?.error && (
+                    <FieldError
+                      id={`commit-generation-error-${workspace.id}`}
+                      className="source-control-generation-error"
+                    >
+                      {generation.feedback.message}
+                    </FieldError>
+                  )}
                   {invalid && (
                     <FieldError
                       id={`commit-error-${workspace.id}`}
@@ -212,11 +221,8 @@ export function SourceControlCommitForm({
             }}
           </form.Field>
         </FieldGroup>
-        {generation.feedback && (
-          <Alert
-            className="source-control-generation-feedback"
-            variant={generation.feedback.error ? 'destructive' : 'default'}
-          >
+        {generation.feedback && !generation.feedback.error && (
+          <Alert className="source-control-generation-feedback">
             <AlertDescription className="source-control-generation-feedback-description">
               {generation.feedback.message}
             </AlertDescription>
@@ -238,7 +244,7 @@ export function SourceControlCommitForm({
         </CollapsibleTrigger>
         <Button
           type="button"
-          variant="ghost"
+          variant={generation.state === 'idle' ? 'ghost' : 'ghost-destructive'}
           size="icon-sm"
           className="source-control-generate-message ml-auto"
           aria-label={generation.state === 'idle' ? '使用 Pi 生成提交信息' : '停止生成提交信息'}
