@@ -10,6 +10,7 @@ import type {
   Result,
   Shortcut,
   TerminalEvent,
+  TerminalHostEvent,
 } from '../shared/contracts'
 import type { AgentCliCache, AgentCliInstallEvent } from '../shared/agent-cli'
 import type { AccountOAuthProgress, AccountUsageRefreshStatus } from '../shared/accounts'
@@ -286,6 +287,14 @@ const api: DesktopAPI = {
   createTerminal: (options) => ipcRenderer.invoke('terminal:create', options),
   attachTerminal: (options) => ipcRenderer.invoke('terminal:attach', options),
   detachTerminal: (id, attachmentId) => ipcRenderer.invoke('terminal:detach', id, attachmentId),
+  terminalHostState: () => ipcRenderer.invoke('terminal:host-state'),
+  retryTerminalHost: () => ipcRenderer.invoke('terminal:host-retry'),
+  onTerminalHost: (listener) => {
+    const channel = 'terminal:host-event'
+    const wrapped = (_event: Electron.IpcRendererEvent, event: TerminalHostEvent) => listener(event)
+    ipcRenderer.on(channel, wrapped)
+    return () => ipcRenderer.removeListener(channel, wrapped)
+  },
   writeTerminal: (id, data, encoding = 'utf8') =>
     ipcRenderer.invoke('terminal:write', id, data, encoding),
   resizeTerminal: (id, cols, rows) => ipcRenderer.invoke('terminal:resize', id, cols, rows),
@@ -328,12 +337,11 @@ const api: DesktopAPI = {
     ipcRenderer.on('app:exit-layout-request', wrapped)
     return () => ipcRenderer.removeListener('app:exit-layout-request', wrapped)
   },
-  onTerminal: (listener) => {
+  onTerminal: (id, listener) => {
+    const channel = `terminal:event:${id}`
     const wrapped = (_event: Electron.IpcRendererEvent, event: TerminalEvent) => listener(event)
-    ipcRenderer.on('terminal:event', wrapped)
-    return () => {
-      ipcRenderer.removeListener('terminal:event', wrapped)
-    }
+    ipcRenderer.on(channel, wrapped)
+    return () => ipcRenderer.removeListener(channel, wrapped)
   },
   onShortcut: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, shortcut: Shortcut) => listener(shortcut)

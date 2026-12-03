@@ -136,7 +136,15 @@ export class TerminalManager {
         try {
           this.detach(id, session.attachmentId)
           // shortcut: serialization omits unfinished escape state; track escape tails before promising lossless arbitrary-TUI reconnect.
-          const snapshot = session.keyboard.snapshot(session.serializer.serialize())
+          // SerializeAddon omits mouse encoding because xterm exposes only tracking in public modes.
+          const encoding = (
+            session.screen as Session['screen'] & {
+              _core?: { mouseStateService?: { activeEncoding: string } }
+            }
+          )._core?.mouseStateService?.activeEncoding
+          const mouseMode =
+            encoding === 'SGR' ? '\x1b[?1006h' : encoding === 'SGR_PIXELS' ? '\x1b[?1016h' : ''
+          const snapshot = session.keyboard.snapshot(session.serializer.serialize() + mouseMode)
           session.attachmentId = attachmentId
           resolve({
             id,

@@ -157,6 +157,7 @@ export type Shortcut =
   | 'toggle-right-panel'
   | `tab-${number}`
 export type ShellActivity = 'unknown' | 'idle' | 'running'
+export type TerminalHostEvent = 'connected' | 'reconnecting' | 'disconnected' | 'resumed'
 
 export type TerminalEvent =
   | ((
@@ -380,6 +381,7 @@ export type AgentUpdate =
   | { type: 'state'; session: AgentSession }
   | { type: 'removed'; terminalId: string; launchId: string; revision: number }
   | { type: 'disconnected' }
+  | { type: 'connected' }
 
 export interface AgentSession extends WorkspaceTarget {
   cwd: string
@@ -616,6 +618,9 @@ export interface DesktopAPI {
   onAgent: (listener: (event: AgentUpdate) => void) => () => void
   createTerminal: (options: CreateTerminal) => Promise<Result<void>>
   attachTerminal: (options: AttachTerminal) => Promise<Result<TerminalAttachment>>
+  terminalHostState: () => Promise<Result<Exclude<TerminalHostEvent, 'resumed'>>>
+  retryTerminalHost: () => Promise<Result<void>>
+  onTerminalHost: (listener: (event: TerminalHostEvent) => void) => () => void
   detachTerminal: (id: string, attachmentId: string) => Promise<Result<void>>
   writeTerminal: (id: string, data: string, encoding?: 'utf8' | 'binary') => Promise<Result<void>>
   resizeTerminal: (id: string, cols: number, rows: number) => Promise<Result<void>>
@@ -636,7 +641,7 @@ export interface DesktopAPI {
   onConfirmation: (listener: (request: ConfirmationRequest) => void) => () => void
   onExitProgress: (listener: (progress: AppExitProgress | null) => void) => () => void
   onExitLayoutRequest: (listener: () => WorkspaceLayout | undefined) => () => void
-  onTerminal: (listener: (event: TerminalEvent) => void) => () => void
+  onTerminal: (id: string, listener: (event: TerminalEvent) => void) => () => void
   onShortcut: (listener: (shortcut: Shortcut) => void) => () => void
 }
 

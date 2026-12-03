@@ -17,8 +17,11 @@ export class AgentSleepPrevention {
   }
 
   receive(event: AgentUpdate): void {
+    if (event.type === 'connected') {
+      this.disconnected = false
+      return
+    }
     if (event.type === 'disconnected') {
-      // Host does not reconnect in-process; a pending startup snapshot must not revive its state.
       this.disconnected = true
       this.entries.clear()
       this.refresh()

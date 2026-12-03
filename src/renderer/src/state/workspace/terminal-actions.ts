@@ -216,6 +216,9 @@ export const createTerminalActions: StateCreator<
           const incomingRevision = agent?.revision ?? value.agentRevision ?? 0
           if (incomingRevision && currentRevision >= incomingRevision) {
             const { agentRevision: _revision, ...other } = rest
+            // A fresh attachment can clear a transport error without replaying an unchanged Agent state.
+            if (currentRevision === incomingRevision && tab.status === 'error')
+              return { ...tab, ...other }
             return { ...tab, ...other, status: tab.status, exitCode: tab.exitCode }
           }
           return {
@@ -407,8 +410,7 @@ export const createTerminalActions: StateCreator<
         // Reuse the normal revision/launch checks for updates received during background teardown.
         for (const event of agentUpdates) get().receiveAgent(event)
       }
-      const stopTerminal = window.desktop.onTerminal((event) => {
-        if (event.id !== id) return
+      const stopTerminal = window.desktop.onTerminal(id, (event) => {
         // The Host client emits this only after Main's required confirmation has completed.
         if (event.type === 'closing' && event.closing) remove()
         else if (removed && event.type === 'exit')
@@ -417,10 +419,12 @@ export const createTerminalActions: StateCreator<
           recovery = { ...recovery, status: 'error', error: event.error }
       })
       const stopAgents = window.desktop.onAgent((event) => {
-        if (
-          removed &&
-          (event.type === 'disconnected' ||
-            (event.type === 'state' ? event.session.terminalId : event.terminalId) === id)
+        if (!removed) return
+        // Global connection events are already applied; replay only this tab's current-generation updates.
+        if (event.type === 'disconnected') agentUpdates.length = 0
+        else if (
+          event.type !== 'connected' &&
+          (event.type === 'state' ? event.session.terminalId : event.terminalId) === id
         )
           agentUpdates.push(event)
       })

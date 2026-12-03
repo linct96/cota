@@ -81,6 +81,7 @@ it(`reconnects a ${packaged ? 'packaged' : 'built'} Host without replacing its s
       await client.request('hello', [token, HOST_PROTOCOL])
       return {
         client,
+        socket,
         get output() {
           return output
         },
@@ -226,8 +227,26 @@ child.once('spawn', () => { console.log(child.pid); child.unref() })
   await expect
     .poll(() => first.output, poll)
     .toContain(isWindows ? 'COTA_TUI_ACTIVE' : '\x1b[4;9HCOTA_TUI_ACTIVE')
-  first.client.disconnect()
-  const second = await open()
+  const connectionEvent = vi.fn()
+  const connectAgain = vi.fn(async () => {
+    const socket = connect(hostEndpoint(directory, 'host'))
+    await once(socket, 'connect')
+    return socket
+  })
+  first.client.enableRecovery({
+    open: connectAgain,
+    token,
+    notify: connectionEvent,
+    log: vi.fn(),
+  })
+  await first.client.resume()
+  expect(connectionEvent).toHaveBeenLastCalledWith('resumed')
+  expect(connectAgain).not.toHaveBeenCalled()
+  first.socket.destroy()
+  await expect.poll(() => connectionEvent.mock.lastCall?.[0], poll).toBe('connected')
+  expect(connectAgain).toHaveBeenCalledOnce()
+  expect(alive(pid)).toBe(true)
+  const second = first
   expect((await second.client.request('list', []))[0].id).toBe(options.id)
   const attachmentId = randomUUID()
   const restored = await second.client.request('attach', [{ ...options, attachmentId }])
@@ -286,6 +305,7 @@ child.once('spawn', () => { console.log(child.pid); child.unref() })
     (await second.client.request('list', [])).some((session) => session.id === cleanup.id),
   ).toBe(false)
   await second.client.request('shutdown', [])
+  second.client.disconnect()
   await expect.poll(() => alive(pid), poll).toBe(false)
   expect(alive(shellPid)).toBe(false)
 }, 185_000)

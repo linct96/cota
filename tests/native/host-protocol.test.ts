@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { connect } from 'node:net'
+import { connect, createServer } from 'node:net'
+import type { Socket } from 'node:net'
 import { execFile } from 'node:child_process'
 import * as childProcess from 'node:child_process'
 import { promisify } from 'node:util'
@@ -26,7 +27,12 @@ import {
   forceStopTerminalHost,
   hostDirectory,
 } from '../../src/main/host/host-client'
-import { HOST_PROTOCOL, MAX_FRAME, readMessages } from '../../src/main/host/host-protocol'
+import {
+  HOST_PROTOCOL,
+  MAX_FRAME,
+  readMessages,
+  sendMessage,
+} from '../../src/main/host/host-protocol'
 import type { HostTerminalPreferences } from '../../src/main/host/host-protocol'
 import { gitAvailable } from '../helpers/git'
 import { startHost } from '../../src/main/host/host-server'
@@ -144,6 +150,15 @@ afterEach(async () => {
   await server.stop()
   await rm(directory, { recursive: true, force: true })
 })
+
+async function hostProfile(name: string) {
+  const userData = join(directory, name)
+  const runtime = hostDirectory(userData)
+  const metadataDirectory = join(userData, 'terminal-host')
+  await mkdir(runtime, { recursive: true, mode: 0o700 })
+  await mkdir(metadataDirectory, { recursive: true, mode: 0o700 })
+  return { userData, runtime, file: join(metadataDirectory, 'runtime.json') }
+}
 
 function agentOptions() {
   return {
@@ -384,6 +399,43 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
     expect(await second.request('list', [])).toEqual([])
   })
 
+  it('keeps sibling requests usable when one Host request times out', async () => {
+    const connection = await client()
+    const options = {
+      id: randomUUID(),
+      workspaceId: randomUUID(),
+      projectPath: directory,
+      cwd: directory,
+      workspaceKind: 'local' as const,
+      cols: 80,
+      rows: 24,
+    }
+    await connection.request('create', [options, settings])
+    let settleBusy!: (busy: boolean) => void
+    mocks.busy.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        settleBusy = resolve
+      }),
+    )
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const result = connection.request('needsCloseConfirmation', [options.id])
+      const rejection = expect(result).rejects.toThrow('请求超时')
+      // A later request can complete while the first reply remains outstanding.
+      expect(await connection.request('list', [])).toHaveLength(1)
+      expect(mocks.busy).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(30_000)
+      await rejection
+      settleBusy(false)
+      expect(await connection.request('list', [])).toHaveLength(1)
+      expect(connection.connectionState).toBe('connected')
+      expect(mocks.busy).toHaveBeenCalledOnce()
+    } finally {
+      settleBusy(false)
+      vi.useRealTimers()
+    }
+  })
+
   it('reconnects an Agent and accepts only events with its scoped socket credential', async () => {
     const agent = agentOptions()
     const second = await client()
@@ -603,11 +655,120 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
     expect(mocks.spawn).toHaveBeenCalledTimes(2)
     expect(await reconnected.request('list', [])).toHaveLength(2)
   }, 15000)
+  it.skipIf(isWindows)(
+    'migrates live Host credentials out of the temporary directory',
+    async () => {
+      const { userData, runtime, file } = await hostProfile('legacy-profile')
+      const legacy = join(runtime, 'runtime.json')
+      const host = await startHost(runtime, token)
+      try {
+        await expect(connectTerminalHost(userData, vi.fn())).rejects.toThrow('缺少元数据')
+        await expect(forceStopTerminalHost(userData)).rejects.toThrow('缺少元数据')
+        const content = JSON.stringify({ pid: process.pid, token, version: HOST_PROTOCOL })
+        await writeFile(legacy, content, { mode: 0o600 })
+        const first = await connectTerminalHost(userData, vi.fn())
+        first.disconnect()
+        expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+          pid: process.pid,
+          token,
+          version: HOST_PROTOCOL,
+          directory: runtime,
+          started: expect.any(String),
+        })
+        expect((await stat(file)).mode & 0o777).toBe(0o600)
+        await expect(stat(legacy)).rejects.toMatchObject({ code: 'ENOENT' })
+
+        // Reconnect to the original socket even if a different launcher sets TMPDIR.
+        await writeFile(legacy, content, { mode: 0o600 })
+        vi.stubEnv('TMPDIR', directory)
+        const second = await connectTerminalHost(userData, vi.fn())
+        clients.push(second)
+        expect(await second.request('list', [])).toEqual([])
+        await expect(stat(legacy)).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(mocks.stop).not.toHaveBeenCalled()
+      } finally {
+        vi.unstubAllEnvs()
+        await host.stop()
+        await rm(runtime, { recursive: true, force: true })
+      }
+    },
+  )
+  it.skipIf(isWindows)('reconnects only through the original Host identity', async () => {
+    const { userData, runtime, file } = await hostProfile('recovery-profile')
+    let accepted: Socket | undefined
+    let connections = 0
+    const listener = createServer((socket) => {
+      accepted = socket
+      connections++
+      readMessages(socket, (request) => {
+        if (request.type !== 'request') return socket.destroy()
+        if (request.method === 'hello') expect(request.args).toEqual([token, HOST_PROTOCOL])
+        sendMessage(socket, {
+          type: 'response',
+          id: request.id,
+          ok: true,
+          value: request.method === 'list' ? [] : undefined,
+        })
+      })
+    })
+    listener.listen(hostEndpoint(runtime, 'host'))
+    await once(listener, 'listening')
+    let connection: HostClient | undefined
+    try {
+      await writeFile(file, JSON.stringify({ pid: process.pid, token, version: HOST_PROTOCOL }), {
+        mode: 0o600,
+      })
+      const events = vi.fn()
+      connection = await connectTerminalHost(userData, vi.fn(), vi.fn(), events)
+      accepted!.destroy()
+      await expect(connection.bootstrapRequest('list', [])).resolves.toEqual([])
+      expect(events).toHaveBeenLastCalledWith('connected')
+      expect(connections).toBe(2)
+      const replacement = JSON.stringify({
+        pid: process.pid,
+        token: randomBytes(32).toString('hex'),
+        version: HOST_PROTOCOL,
+      })
+      await writeFile(file, replacement)
+      accepted!.destroy()
+      const log = join(userData, 'terminal-host', 'client.log')
+      await vi.waitFor(async () => expect(await readFile(log, 'utf8')).toContain('HOST_IDENTITY'))
+      expect(connections).toBe(2)
+      expect(await readFile(file, 'utf8')).toBe(replacement)
+      expect(mocks.hostSpawn).not.toHaveBeenCalled()
+    } finally {
+      connection?.disconnect()
+      accepted?.destroy()
+      await new Promise<void>((resolve) => listener.close(() => resolve()))
+      await rm(runtime, { recursive: true, force: true })
+    }
+  })
+  it('cleans stale metadata when the saved PID belongs to another process instance', async () => {
+    const { userData, runtime, file } = await hostProfile('reused-pid')
+    const spawnError = new Error('replacement spawn reached')
+    const spawn = mocks.hostSpawn.mockImplementationOnce(() => {
+      throw spawnError
+    })
+    try {
+      const stale = { pid: process.pid, token, version: HOST_PROTOCOL + 1, started: 'obsolete' }
+      await writeFile(file, JSON.stringify(stale), { mode: 0o600 })
+      const host = await startHost(runtime, token)
+      try {
+        await expect(connectTerminalHost(userData, vi.fn())).rejects.toThrow('端点仍在监听')
+        expect(await readFile(file, 'utf8')).toBe(JSON.stringify(stale))
+      } finally {
+        await host.stop()
+      }
+      await expect(connectTerminalHost(userData, vi.fn())).rejects.toBe(spawnError)
+      await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(mocks.stop).not.toHaveBeenCalled()
+    } finally {
+      spawn.mockReset()
+      await rm(runtime, { recursive: true, force: true })
+    }
+  })
   it('refuses live incompatible Host metadata without replacing its process or runtime file', async () => {
-    const userData = join(directory, 'old-profile')
-    const runtime = hostDirectory(userData)
-    await mkdir(runtime, { recursive: true, mode: 0o700 })
-    const file = join(runtime, 'runtime.json')
+    const { userData, runtime, file } = await hostProfile('old-profile')
     try {
       for (const version of [HOST_PROTOCOL - 1, HOST_PROTOCOL + 1]) {
         const content = JSON.stringify({ pid: process.pid, token, version })
@@ -624,10 +785,7 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
   it.each([HOST_PROTOCOL + 1, HOST_PROTOCOL])(
     'force-cleans only a verified Host and waits for its process tree: protocol %s',
     async (version) => {
-      const userData = join(directory, 'force-profile')
-      const runtime = hostDirectory(userData)
-      await mkdir(runtime, { recursive: true, mode: 0o700 })
-      const file = join(runtime, 'runtime.json')
+      const { userData, runtime, file } = await hostProfile('force-profile')
       const content = JSON.stringify({ pid: 12345, token, version })
       let stopped = false
       const probe = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
@@ -672,8 +830,8 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
           }
         })
         await forceStopTerminalHost(userData)
-        for (const name of ['runtime.json', 'host.sock', 'agent.sock'])
-          await expect(stat(join(runtime, name))).rejects.toMatchObject({ code: 'ENOENT' })
+        for (const path of [file, join(runtime, 'host.sock'), join(runtime, 'agent.sock')])
+          await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
         expect(mocks.hostSpawn).not.toHaveBeenCalled()
       } finally {
         command.mockRestore()
@@ -685,10 +843,7 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
   it.each([HOST_PROTOCOL + 1, HOST_PROTOCOL])(
     'cleans dead Host metadata for protocol %s before spawning a replacement',
     async (version) => {
-      const userData = join(directory, 'dead-profile')
-      const runtime = hostDirectory(userData)
-      await mkdir(runtime, { recursive: true, mode: 0o700 })
-      const file = join(runtime, 'runtime.json')
+      const { userData, runtime, file } = await hostProfile('dead-profile')
       const socket = join(runtime, 'host.sock')
       const spawnError = new Error('replacement spawn reached')
       const spawn = mocks.hostSpawn.mockImplementationOnce(() => {
@@ -713,10 +868,7 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
     },
   )
   it('preserves incompatible Host metadata when its process cannot be probed', async () => {
-    const userData = join(directory, 'unprobeable-profile')
-    const runtime = hostDirectory(userData)
-    await mkdir(runtime, { recursive: true, mode: 0o700 })
-    const file = join(runtime, 'runtime.json')
+    const { userData, runtime, file } = await hostProfile('unprobeable-profile')
     const content = JSON.stringify({ pid: process.pid, token, version: HOST_PROTOCOL + 1 })
     const probeError = Object.assign(new Error('operation not permitted'), { code: 'EPERM' })
     const probe = vi.spyOn(process, 'kill').mockImplementationOnce(() => {
@@ -745,6 +897,8 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
     await connection.request('create', [options, settings])
     const attaching = connection.request('attach', [{ ...options, attachmentId: randomUUID() }])
     const rejected = expect(attaching).rejects.toThrow('视图已断开')
+    // Let the snapshot queue dispatch before tearing down the renderer.
+    await Promise.resolve()
     await connection.detachAll()
     await rejected
     const restored = await connection.request('attach', [
@@ -757,10 +911,7 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
     'restricts POSIX socket permissions and rejects public or symlinked credentials',
     async () => {
       expect((await stat(join(directory, 'host.sock'))).mode & 0o777).toBe(0o600)
-      const userData = join(directory, 'unsafe-profile')
-      const runtime = hostDirectory(userData)
-      const metadata = join(runtime, 'runtime.json')
-      await mkdir(runtime, { recursive: true, mode: 0o700 })
+      const { userData, runtime, file: metadata } = await hostProfile('unsafe-profile')
       try {
         await writeFile(
           metadata,
@@ -785,20 +936,13 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
     },
   )
   it('never replaces an unreachable host whose PID is alive', async () => {
-    const userData = join(directory, 'profile')
-    const runtime = hostDirectory(userData)
-    await mkdir(runtime, { recursive: true, mode: 0o700 })
+    const { userData, runtime, file } = await hostProfile('profile')
     try {
-      await writeFile(
-        join(runtime, 'runtime.json'),
-        JSON.stringify({ pid: process.pid, token, version: HOST_PROTOCOL }),
-        { mode: 0o600 },
-      )
+      await writeFile(file, JSON.stringify({ pid: process.pid, token, version: HOST_PROTOCOL }), {
+        mode: 0o600,
+      })
       await expect(connectTerminalHost(userData, vi.fn())).rejects.toThrow('仍在运行')
-      const { readFile: readRuntimeFile } = await import('node:fs/promises')
-      expect(JSON.parse(await readRuntimeFile(join(runtime, 'runtime.json'), 'utf8')).pid).toBe(
-        process.pid,
-      )
+      expect(JSON.parse(await readFile(file, 'utf8')).pid).toBe(process.pid)
     } finally {
       await rm(runtime, { recursive: true, force: true })
     }

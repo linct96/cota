@@ -178,9 +178,11 @@ if (!app.requestSingleInstanceLock()) {
         .initialize(config.snapshot().preferences)
         .catch((error) => renderer.warn(`Agent CLI 初始化失败：${String(error)}`))
       agentSleep.setEnabled(config.snapshot().preferences.preventSleep)
+      powerMonitor.on('suspend', () => manager?.suspend())
       powerMonitor.on('resume', () => {
         agentSleep.refresh()
         usageScheduler?.wake()
+        if (!lifecycle.exitPending && !lifecycle.exiting) void manager?.resume()
       })
       nativeTheme.themeSource = config.snapshot().preferences.theme
       worktrees = new WorktreeManager(config, paths.worktrees)
@@ -194,24 +196,34 @@ if (!app.requestSingleInstanceLock()) {
       try {
         manager = await connectTerminalHost(
           userData,
-          (event) => renderer.send('terminal:event', event),
+          (event) => renderer.send(`terminal:event:${event.id}`, event),
           (event) => {
             agentSleep.receive(event)
             desktopNotifications.notifications.receive(event)
             renderer.send('agent:event', event)
           },
+          (event) => renderer.send('terminal:host-event', event),
         )
-        for (const session of await manager.request('list', [])) {
-          if (!session.agent) continue
-          agentSleep.receive({ type: 'state', session: session.agent })
-          desktopNotifications.notifications.receive({ type: 'state', session: session.agent })
-        }
       } catch (error) {
         // Keep the recovery window available without reusing or stopping an incompatible Host.
         lifecycle.startupError = error instanceof Error ? error : new Error(String(error))
         agentSleep.dispose()
         console.error(`${appName} Terminal Host 启动失败：`, error)
       }
+      const host = manager
+      if (host)
+        void (async () => {
+          const generation = host.connectionGeneration
+          const sessions = await host.request('list', [true])
+          if (generation !== host.connectionGeneration) return
+          for (const { agent } of sessions) {
+            if (!agent) continue
+            agentSleep.receive({ type: 'state', session: agent })
+            desktopNotifications.notifications.receive({ type: 'state', session: agent })
+          }
+        })().catch(() => {
+          // Runtime recovery resyncs Agent state. Inventory loss is not a Host startup failure.
+        })
       const desktop = createAppWindow({
         appName,
         preferences: config.snapshot().preferences,

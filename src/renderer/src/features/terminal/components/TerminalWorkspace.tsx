@@ -4,13 +4,16 @@ import { createPortal, flushSync } from 'react-dom'
 import { DragDropProvider, PointerSensor, useDragDropMonitor, useDraggable } from '@dnd-kit/react'
 import { Accessibility, AutoScroller, Feedback, PointerActivationConstraints } from '@dnd-kit/dom'
 import { Columns2, GripVertical, Maximize, Minimize, Rows2, X } from 'lucide-react'
-import { MAX_TERMINALS } from '../../../../../shared/contracts'
+import { MAX_TERMINALS, unwrap } from '../../../../../shared/contracts'
 import { pruneTerminalPane, terminalPaneIds } from '../../../../../shared/terminal-layout'
 import type { TerminalLayout, TerminalPane } from '../../../../../shared/terminal-layout'
 import { terminalTabId, useWorkspace } from '@/state/workspace'
 import type { TerminalTab } from '@/state/workspace'
 import { abbreviateHomePath, cn } from '@/lib/utils'
 import { TerminalView } from './TerminalView'
+import { TerminalHostReconnectingPill, TerminalHostStatusBanner } from './TerminalStatusOverlays'
+import { useTerminalHostState } from '@/features/terminal/lib/use-terminal-host-state'
+import type { TerminalHostConnectionState } from '@/features/terminal/lib/use-terminal-host-state'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -127,6 +130,7 @@ type PaneOptions = {
   swapCandidates: TerminalTab[]
   draggingId?: string
   dropTargetId?: string
+  hostState: TerminalHostConnectionState
 }
 
 function PaneView({
@@ -136,6 +140,7 @@ function PaneView({
   swapCandidates,
   draggingId,
   dropTargetId,
+  hostState,
 }: PaneOptions & { id: string }) {
   const tabs = useWorkspace((state) => state.tabs)
   const activeTabs = useWorkspace((state) => state.activeTabs)
@@ -152,6 +157,15 @@ function PaneView({
     tab.status === 'starting' ||
     closing.includes(terminalTabId(useWorkspace.getState(), id))
   const canSwap = swapCandidates.length > 1 && swapCandidates.includes(tab)
+  const paneStatus = tab.closingStatus
+    ? undefined
+    : tab.status === 'error'
+      ? 'error'
+      : tab.status !== 'exited' && hostState === 'disconnected'
+        ? 'disconnected'
+        : tab.status !== 'exited' && hostState === 'reconnecting'
+          ? 'reconnecting'
+          : undefined
 
   const activatePane = (event: SyntheticEvent<HTMLDivElement>) => {
     const { target, currentTarget } = event
@@ -179,6 +193,13 @@ function PaneView({
     >
       <div className="terminal-pane-header flex h-8 shrink-0 items-center gap-1 border-b px-2">
         {canSwap && <PaneSwapHandle tab={tab} candidates={swapCandidates} />}
+        {paneStatus && (
+          <span
+            className="terminal-pane-status-dot mr-0.5 size-1.5 shrink-0 rounded-full"
+            data-status={paneStatus}
+            aria-hidden="true"
+          />
+        )}
         <span
           className="terminal-pane-title min-w-0 flex-1 truncate text-xs"
           title={abbreviateHomePath(tab.cwd || tab.projectPath)}
@@ -433,6 +454,8 @@ export function TerminalWorkspace({ activeId, visible }: { activeId?: string; vi
   const closing = useWorkspace((state) => state.closingTerminalTabs)
   const [draggingId, setDraggingId] = useState<string>()
   const [dropTargetId, setDropTargetId] = useState<string>()
+  const [retryingHost, setRetryingHost] = useState(false)
+  const { hostState, showReconnecting } = useTerminalHostState()
   const preview = useRef<HTMLDivElement>(null)
   const pointer = useRef<PointerEvent>(undefined)
   const swapTransition = useRef<ViewTransition>(undefined)
@@ -449,6 +472,8 @@ export function TerminalWorkspace({ activeId, visible }: { activeId?: string; vi
       .map((tab) => ({ id: tab.id, root: { type: 'terminal' as const, id: tab.id } })),
   ]
   const activeRoot = roots.find((group) => terminalPaneIds(group.root).includes(activeId || ''))
+  const maximizedId =
+    activeRoot?.root.type === 'split' && activeId === maximizedTerminalId ? activeId : undefined
   const activeIds = new Set(activeRoot ? terminalPaneIds(activeRoot.root) : [])
   const swapCandidates =
     visible &&
@@ -476,6 +501,15 @@ export function TerminalWorkspace({ activeId, visible }: { activeId?: string; vi
       .elementFromPoint(event.clientX, event.clientY)
       ?.closest<HTMLElement>('.terminal-pane')?.dataset.terminalPaneId
     if (target !== source && swapCandidates.some((tab) => tab.id === target)) return target
+  }
+  const retryHost = () => {
+    if (retryingHost) return
+    setRetryingHost(true)
+    void window.desktop
+      .retryTerminalHost()
+      .then(unwrap)
+      .catch(console.error)
+      .finally(() => setRetryingHost(false))
   }
 
   return (
@@ -523,40 +557,52 @@ export function TerminalWorkspace({ activeId, visible }: { activeId?: string; vi
           </div>,
           document.body,
         )}
-      {roots.map((group) => {
-        const canMaximize = group.root.type === 'split'
-        const maximizedId =
-          group === activeRoot && canMaximize && activeId === maximizedTerminalId
-            ? activeId
-            : undefined
-        return (
-          <TerminalPaneGroup
-            key={group.id}
-            groupId={group.id}
-            node={group.root}
-            active={group === activeRoot}
-            animateCollapse={
-              visible &&
-              group === activeRoot &&
-              !maximizedId &&
-              !draggingId &&
-              !removing &&
-              !closing.includes(group.id)
-            }
-            canMaximize={canMaximize}
-            maximizedId={maximizedId}
-            swapCandidates={group === activeRoot ? swapCandidates : []}
-            draggingId={draggingId}
-            dropTargetId={dropTargetId}
-          />
-        )
-      })}
+      <div
+        className={cn(
+          'terminal-workspace-stage relative col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col overflow-hidden',
+          !activeRoot && 'hidden',
+        )}
+      >
+        {visible && hostState === 'reconnecting' && showReconnecting && (
+          <TerminalHostReconnectingPill />
+        )}
+        {visible && hostState === 'disconnected' && (
+          <TerminalHostStatusBanner retrying={retryingHost} onRetry={retryHost} />
+        )}
+        <div className="terminal-pane-groups grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-1 overflow-hidden">
+          {roots.map((group) => {
+            const canMaximize = group.root.type === 'split'
+            return (
+              <TerminalPaneGroup
+                key={group.id}
+                groupId={group.id}
+                node={group.root}
+                active={group === activeRoot}
+                animateCollapse={
+                  visible &&
+                  group === activeRoot &&
+                  !maximizedId &&
+                  !draggingId &&
+                  !removing &&
+                  !closing.includes(group.id)
+                }
+                canMaximize={canMaximize}
+                maximizedId={group === activeRoot ? maximizedId : undefined}
+                swapCandidates={group === activeRoot ? swapCandidates : []}
+                draggingId={draggingId}
+                dropTargetId={dropTargetId}
+                hostState={hostState}
+              />
+            )
+          })}
+        </div>
+      </div>
       {tabs.map((tab) => (
         <TerminalSurface
           key={tab.id}
           tab={tab}
           layout={roots}
-          active={visible && activeIds.has(tab.id)}
+          active={visible && (maximizedId ? tab.id === maximizedId : activeIds.has(tab.id))}
           focused={visible && activeId === tab.id}
         />
       ))}

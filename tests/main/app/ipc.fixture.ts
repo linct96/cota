@@ -127,9 +127,10 @@ const mocks = vi.hoisted(() => {
     close: vi.fn(),
     closeCliInstalls: vi.fn(),
     flush: vi.fn(),
+    hostGeneration: 1,
     saveLayout: vi.fn(),
-    shutdown: vi.fn(),
     canSaveLayout: true,
+    shutdown: vi.fn(),
     forceStopHost: vi.fn(),
     connectFailure: undefined as Error | undefined,
     disconnect: vi.fn(),
@@ -372,10 +373,10 @@ vi.mock('../../../src/main/settings/config-store', () => ({
     assertBaseWorkspaceRemovable = mocks.assertBaseWorkspaceRemovable
     closeWorkspace = mocks.saveWorkspaceClosure
     saveLayout = mocks.saveLayout
-    flush = mocks.flush
     get canSaveLayout() {
       return mocks.canSaveLayout
     }
+    flush = mocks.flush
     snapshot = () => structuredClone(mocks.config)
     addProject = mocks.addProject
   },
@@ -386,22 +387,32 @@ vi.mock('../../../src/main/host/host-client', () => ({
     try {
       if (mocks.connectFailure) throw mocks.connectFailure
       mocks.sendAgent = sendAgent
+      const request = (method: string, args: unknown[]) => {
+        if (method === 'closeWorkspace') return mocks.closeWorkspace(...args)
+        if (method === 'closeProject') return mocks.closeProject(...args)
+        if (method === 'create') return mocks.create(...args)
+        if (method === 'list') return mocks.list()
+        if (method === 'setScrollback') return mocks.setScrollback(...args)
+        if (method === 'readAgent') return mocks.readAgent(...args)
+        if (method === 'hasLive') return mocks.hasLive()
+        if (method === 'needsCloseConfirmation') return mocks.needsCloseConfirmation(...args)
+        if (method === 'close') return mocks.close(...args)
+        if (method === 'shutdown') return mocks.shutdown()
+        throw new Error(`Unexpected method: ${method}`)
+      }
       return Promise.resolve({
         disconnect: mocks.disconnect,
         detachAll: mocks.detachAll,
-        request: (method: string, args: unknown[]) => {
-          if (method === 'closeWorkspace') return mocks.closeWorkspace(...args)
-          if (method === 'closeProject') return mocks.closeProject(...args)
-          if (method === 'create') return mocks.create(...args)
-          if (method === 'list') return mocks.list()
-          if (method === 'setScrollback') return mocks.setScrollback(...args)
-          if (method === 'readAgent') return mocks.readAgent(...args)
-          if (method === 'hasLive') return mocks.hasLive()
-          if (method === 'needsCloseConfirmation') return mocks.needsCloseConfirmation(...args)
-          if (method === 'close') return mocks.close(...args)
-          if (method === 'shutdown') return mocks.shutdown()
-          throw new Error(`Unexpected method: ${method}`)
+        get connectionGeneration() {
+          return mocks.hostGeneration
         },
+        assertConnection: (generation: number) => {
+          if (generation !== mocks.hostGeneration)
+            throw new Error('Terminal Host 连接已变化；操作未发送，请重试。')
+        },
+        connectionState: 'connected',
+        bootstrapRequest: request,
+        request,
       })
     } catch (cause) {
       return Promise.reject(cause)
@@ -476,6 +487,7 @@ beforeEach(() => {
     if (channel === 'app:exit-layout-request')
       void mocks.handlers.get('app:exit-layout')!(event, value, undefined)
   })
+  mocks.canSaveLayout = true
   mocks.saveLayout.mockReset().mockResolvedValue(undefined)
   mocks.readSound.mockImplementation((sound: NotificationSound) =>
     Promise.resolve(typeof sound === 'string' ? undefined : 'data:audio/mpeg;base64,SUQz'),
@@ -487,7 +499,6 @@ beforeEach(() => {
   mocks.list.mockResolvedValue([])
   mocks.scanWorktrees.mockImplementation(() =>
     Promise.resolve({
-  mocks.canSaveLayout = true
       entries: [],
       external: [],
       repository: { status: 'nonGit', projectPath: path, error: 'not Git' },
@@ -517,6 +528,7 @@ beforeEach(() => {
   mocks.close.mockResolvedValue(undefined)
   mocks.closeCliInstalls.mockReset().mockResolvedValue(undefined)
   mocks.flush.mockResolvedValue(undefined)
+  mocks.hostGeneration = 1
   mocks.shutdown.mockResolvedValue(undefined)
   mocks.detachAll.mockReset().mockResolvedValue(undefined)
   mocks.forceStopHost.mockReset().mockResolvedValue(undefined)

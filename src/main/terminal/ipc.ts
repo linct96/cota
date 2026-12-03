@@ -36,6 +36,7 @@ export function registerTerminalIPC(deps: {
     if (command !== undefined && launch.kind === 'agent')
       throw new Error('快捷命令只能在新建 Shell 中执行。')
     const snapshot = config.snapshot()
+    const generation = manager.connectionGeneration
     if (lifecycle.exiting || lifecycle.exitPending) throw new Error('应用正在退出。')
     return worktrees.withTerminalTarget(value, (binding) => {
       if (
@@ -47,8 +48,9 @@ export function registerTerminalIPC(deps: {
         lifecycle.exitPending
       )
         throw new Error('工作区正在关闭，无法新建终端。')
-      const create = (agentCliCache?: HostAgentCliCache) =>
-        manager.request('create', [
+      const create = (agentCliCache?: HostAgentCliCache) => {
+        manager.assertConnection(generation)
+        return manager.request('create', [
           {
             id: value.id,
             cols: value.cols,
@@ -65,6 +67,7 @@ export function registerTerminalIPC(deps: {
             quickCommands: snapshot.preferences.quickCommands,
           },
         ])
+      }
       if (launch.kind !== 'agent') return create()
       const { provider } = launch
       return agentClis.run(provider, snapshot.preferences, (_command, cache) => {
@@ -87,14 +90,20 @@ export function registerTerminalIPC(deps: {
     if (!session?.service?.port || session.exited) throw new Error('服务未运行或未配置端口。')
     await shell.openExternal(`http://127.0.0.1:${session.service.port}`)
   })
+  handle('terminal:host-state', () => manager.connectionState)
+  handle('terminal:host-retry', () => manager.retryConnection())
   handle('terminal:attach', (input: unknown) => {
     if (!input || typeof input !== 'object') throw new Error('请先打开项目目录。')
     const value = input as AttachTerminal
     if (!config.snapshot().projects.includes(value.projectPath))
       throw new Error('请先打开项目目录。')
-    return worktrees.withTerminalTarget(value, (binding) =>
-      manager.request('attach', [{ id: value.id, attachmentId: value.attachmentId, ...binding }]),
-    )
+    const generation = manager.connectionGeneration
+    return worktrees.withTerminalTarget(value, (binding) => {
+      manager.assertConnection(generation)
+      return manager.request('attach', [
+        { id: value.id, attachmentId: value.attachmentId, ...binding },
+      ])
+    })
   })
   handle('terminal:detach', (id: string, attachmentId: string) =>
     manager.request('detach', [id, attachmentId]),
@@ -115,6 +124,7 @@ export function registerTerminalIPC(deps: {
       worktrees.removing
     )
       return false
+    const generation = manager.connectionGeneration
     lifecycle.closingTabs.add(id)
     try {
       const needsConfirmation =
@@ -130,6 +140,7 @@ export function registerTerminalIPC(deps: {
         }))
       )
         return false
+      manager.assertConnection(generation)
       await manager.request('close', [id])
       return true
     } finally {

@@ -135,6 +135,39 @@ describe('Terminal output and attachments', () => {
     await manager.close(entry.id)
   })
 
+  it.each([
+    ['SGR', '\x1b[?1006h', 1, 2],
+    ['SGR Pixels', '\x1b[?1016h', 2, 1],
+    ['default', '\x1b[?1006h\x1b[?1006l', 2, 2],
+  ])(
+    'preserves %s mouse encoding across a detached TUI reattach',
+    async (_name, mode, sgr, pixels) => {
+      const manager = new TerminalManager(vi.fn())
+      const entry = options()
+      await manager.create(entry, settings)
+      const first = await attach(manager, entry)
+      const process = mocks.spawn.mock.results[0].value
+      process.listeners.data('\x1b[?1049h\x1b[?1002h' + mode)
+      manager.detach(entry.id, first.attachmentId)
+      const { snapshot } = await attach(manager, entry)
+      const restored = new Terminal({ allowProposedApi: true })
+      const replies: string[] = []
+      restored.onData((data) => replies.push(data))
+      try {
+        const parsed = new Promise<void>((resolve) =>
+          restored.write(snapshot + '\x1b[?1006$p\x1b[?1016$p', resolve),
+        )
+        await vi.runAllTimersAsync()
+        await parsed
+        expect(restored.modes.mouseTrackingMode).toBe('drag')
+        expect(replies).toEqual([`\x1b[?1006;${sgr}$y`, `\x1b[?1016;${pixels}$y`])
+      } finally {
+        restored.dispose()
+        await manager.close(entry.id)
+      }
+    },
+  )
+
   it('delivers output queued after the snapshot barrier exactly once, while earlier output stays in the snapshot', async () => {
     const send = vi.fn()
     const manager = new TerminalManager(send)

@@ -64,7 +64,9 @@ export interface WorkspaceState {
   terminalLayouts: TerminalLayout[]
   maximizedTerminalId?: string
   closingTerminalTabs: string[]
-  pendingAgentUpdates: Partial<Record<string, Exclude<AgentUpdate, { type: 'disconnected' }>>>
+  pendingAgentUpdates: Partial<
+    Record<string, Exclude<AgentUpdate, { type: 'disconnected' | 'connected' }>>
+  >
   agentConnectionLost: boolean
   visibleTerminal?: string
   receiveAgent: (event: AgentUpdate) => void

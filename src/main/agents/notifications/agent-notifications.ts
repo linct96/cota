@@ -21,6 +21,7 @@ export class AgentNotifications {
   ) {}
 
   receive(event: AgentUpdate): void {
+    if (event.type === 'connected') return
     if (event.type === 'disconnected') {
       for (const entry of this.entries.values()) entry.notification?.close()
       this.entries.clear()

@@ -102,6 +102,21 @@ describe('Workspace and project removal IPC', () => {
     expect(mocks.closeProject).not.toHaveBeenCalled()
   })
 
+  it('does not close a workspace through a replacement connection', async () => {
+    let finish!: () => void
+    mocks.flush.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+    )
+    const pending = remove()
+    mocks.hostGeneration++
+    finish()
+    expect(await pending).toMatchObject({ ok: false, error: expect.stringContaining('连接已变化') })
+    expect(mocks.closeWorkspace).not.toHaveBeenCalled()
+    expect(await remove()).toEqual({ ok: true, value: true })
+  })
+
   it('rejects removal of the last base workspace before ending terminals', async () => {
     mocks.assertBaseWorkspaceRemovable.mockImplementationOnce(() => {
       throw new Error('每个项目至少保留一个基础工作区。')

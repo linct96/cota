@@ -1,10 +1,15 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { StableCellFitAddon } from '@/features/terminal/lib/terminal-stable-cell-fit-addon'
-import { unwrap } from '../../../../../shared/contracts'
-import type { TerminalEvent } from '../../../../../shared/contracts'
+import { MAX_TERMINALS, unwrap } from '../../../../../shared/contracts'
+import type { TerminalEvent, TerminalHostEvent } from '../../../../../shared/contracts'
 import { useWorkspace } from '@/state/workspace'
 import type { TerminalTab } from '@/state/workspace'
+import {
+  TerminalExitedFooter,
+  TerminalPaneErrorOverlay,
+  TerminalStartupError,
+} from './TerminalStatusOverlays'
 import { createTerminalRenderer } from '@/features/terminal/lib/terminal-renderer'
 import { installTerminalInput } from '@/features/terminal/lib/terminal-input'
 import { installTerminalScroll } from '@/features/terminal/lib/terminal-scroll'
@@ -27,6 +32,12 @@ export function TerminalView({
 }) {
   const host = useRef<HTMLDivElement>(null)
   const readingOffset = useRef<number | undefined>(undefined)
+  const [recovery, setRecovery] = useState<'reconnecting' | 'disconnected' | 'attach-failed'>()
+  const [hasConnected, setHasConnected] = useState(false)
+  const [createFailed, setCreateFailed] = useState(false)
+  const [dismissedError, setDismissedError] = useState<string>()
+  const retryAttach = useRef<() => void>(undefined)
+  const retryCreate = useRef<() => void>(undefined)
   const instance = useRef<{
     terminal: Terminal
     fit: { fit: () => boolean }
@@ -35,6 +46,10 @@ export function TerminalView({
   const gpuAcceleration = useWorkspace((state) => state.preferences.terminalGpuAcceleration)
   const scrollback = useWorkspace((state) => state.preferences.scrollback)
   const focusVersion = useWorkspace((state) => state.focusVersion)
+  const removingWorkspace = useWorkspace((state) => state.removingWorkspace)
+  const canOpenAnotherTerminal = useWorkspace(
+    (state) => !state.removingWorkspace && state.tabs.length < MAX_TERMINALS,
+  )
   const id = tab.id
   const projectPath = tab.projectPath
   const workspaceId = tab.workspaceId
@@ -107,11 +122,14 @@ export function TerminalView({
     })
     const stopTheme = observeDocumentTheme(updateAppearance)
     instance.current = { terminal, fit: viewportFit, renderer }
-    const isDisposed = () => disposed
     let connected = false
     let closing = false
     let restoreFocus = false
-    const attachmentId = crypto.randomUUID()
+    let attachmentId: string | undefined
+    let lostHost = false
+    let attachEpoch = 0
+    let hostEventSeen = false
+    let wakeFrame: number | undefined
     const pending: TerminalEvent[] = []
     terminal.options.disableStdin = true
     const live = () =>
@@ -168,6 +186,7 @@ export function TerminalView({
         if (closing) restoreFocus = !!element?.contains(document.activeElement)
         if (element) element.inert = closing
         terminal.options.disableStdin =
+          !connected ||
           closing ||
           useWorkspace.getState().tabs.find((item) => item.id === id)?.status !== 'running'
         if (closing) terminal.blur()
@@ -184,8 +203,10 @@ export function TerminalView({
         return
       }
       if (event.type === 'data') {
+        const source = event.attachmentId
         terminal.write(event.data, () => {
-          if (!disposed) window.desktop.acknowledge(id, attachmentId, event.data.length)
+          if (!disposed && source === attachmentId)
+            window.desktop.acknowledge(id, source, event.data.length)
         })
       } else if (event.type === 'activity') {
         useWorkspace.getState().updateTab(id, { shellActivity: event.activity })
@@ -202,8 +223,8 @@ export function TerminalView({
         )
       }
     }
-    const unsubscribe = window.desktop.onTerminal((event) => {
-      if (event.id !== id || event.attachmentId !== attachmentId || disposed) return
+    const unsubscribe = window.desktop.onTerminal(id, (event) => {
+      if (!attachmentId || event.attachmentId !== attachmentId || disposed) return
       if (connected) apply(event)
       else pending.push(event)
     })
@@ -225,61 +246,161 @@ export function TerminalView({
     container?.addEventListener('blur', showMouse, true)
     observer.observe(host.current!)
     updateAppearance()
-    void (async () => {
-      if (useWorkspace.getState().tabs.find((item) => item.id === id)?.status === 'starting')
-        unwrap(
-          await window.desktop.createTerminal({
+    const syncSize = () => {
+      const { cols, rows } = terminal
+      if (fitAndResize() && live() && cols === terminal.cols && rows === terminal.rows)
+        void window.desktop.resizeTerminal(id, cols, rows).then(unwrap).catch(console.error)
+    }
+    const attach = (allowCreate: boolean) => {
+      const epoch = ++attachEpoch
+      const attachment = crypto.randomUUID()
+      attachmentId = attachment
+      const current = () => !disposed && epoch === attachEpoch
+      let attaching = false
+      void (async () => {
+        if (
+          allowCreate &&
+          useWorkspace.getState().tabs.find((item) => item.id === id)?.status === 'starting'
+        )
+          unwrap(
+            await window.desktop.createTerminal({
+              id,
+              projectPath,
+              workspaceId,
+              service: useWorkspace.getState().tabs.find((item) => item.id === id)?.service,
+              startupCommand: useWorkspace.getState().tabs.find((item) => item.id === id)
+                ?.startupCommand,
+              ...(kind === 'agent'
+                ? { kind, provider: provider!, launchId: launchId! }
+                : { kind: 'shell' as const }),
+              cols: terminal.cols,
+              rows: terminal.rows,
+            }),
+          )
+        if (!current()) return
+        attaching = true
+        const attached = unwrap(
+          await window.desktop.attachTerminal({
             id,
             projectPath,
             workspaceId,
-            service: useWorkspace.getState().tabs.find((item) => item.id === id)?.service,
-            startupCommand: useWorkspace.getState().tabs.find((item) => item.id === id)
-              ?.startupCommand,
-            ...(kind === 'agent'
-              ? { kind, provider: provider!, launchId: launchId! }
-              : { kind: 'shell' as const }),
-            cols: terminal.cols,
-            rows: terminal.rows,
+            attachmentId: attachment,
           }),
         )
-      if (isDisposed()) return
-      const attached = unwrap(
-        await window.desktop.attachTerminal({ id, projectPath, workspaceId, attachmentId }),
-      )
-      if (isDisposed()) {
-        void window.desktop.detachTerminal(id, attachmentId).catch(() => {})
+        if (!current()) {
+          void window.desktop.detachTerminal(id, attachment).catch(() => {})
+          return
+        }
+        // Drain old xterm writes before replacing the buffer with an authoritative snapshot.
+        await new Promise<void>((resolve) => terminal.write('', resolve))
+        if (!current()) return
+        const offset = allowCreate ? readingOffset.current : scrolling.offset
+        terminal.reset()
+        terminal.resize(attached.cols, attached.rows)
+        await new Promise<void>((resolve) => terminal.write(attached.snapshot, resolve))
+        if (!current()) return
+        scrolling.restore(offset)
+        connected = true
+        setHasConnected(true)
+        setCreateFailed(false)
+        setDismissedError(undefined)
+        terminal.options.disableStdin = closing || attached.exited
+        useWorkspace.getState().updateTab(id, {
+          status: attached.exited ? 'exited' : 'running',
+          startupCommand: undefined,
+          service: attached.service,
+          shellActivity: attached.shellActivity,
+          exitCode: attached.exitCode,
+          agent: attached.agent,
+          agentRevision: attached.agentRevision,
+          cwd: attached.cwd,
+          error: undefined,
+        })
+        for (const event of pending.splice(0)) apply(event)
+        setRecovery(undefined)
+        syncSize()
+      })().catch((error: unknown) => {
+        if (!current()) return
+        attachmentId = undefined
+        pending.length = 0
+        terminal.options.disableStdin = true
+        setRecovery(attaching ? 'attach-failed' : undefined)
+        setCreateFailed(!attaching)
+        void window.desktop.detachTerminal(id, attachment).catch(() => {})
+        useWorkspace.getState().updateTab(id, {
+          status: 'error',
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }
+    retryAttach.current = () => {
+      if (lostHost || attachmentId || disposed) return
+      setRecovery('reconnecting')
+      attach(false)
+    }
+    retryCreate.current = () => {
+      if (lostHost || attachmentId || disposed) return
+      setCreateFailed(false)
+      useWorkspace.getState().updateTab(id, { status: 'starting', error: undefined })
+      attach(true)
+    }
+    const hostChanged = (event: TerminalHostEvent) => {
+      if (disposed) return
+      if (event === 'resumed') {
+        if (wakeFrame !== undefined) cancelAnimationFrame(wakeFrame)
+        wakeFrame = requestAnimationFrame(() => {
+          wakeFrame = undefined
+          if (!container?.clientWidth || !container.clientHeight) return
+          terminal.refresh(0, terminal.rows - 1)
+          syncSize()
+        })
         return
       }
-      scrolling.preserve(() => terminal.resize(attached.cols, attached.rows))
-      await new Promise<void>((resolve) => terminal.write(attached.snapshot, resolve))
-      if (isDisposed()) return
-      scrolling.restore(readingOffset.current)
-      connected = true
-      terminal.options.disableStdin = attached.exited
-      useWorkspace.getState().updateTab(id, {
-        status: attached.exited ? 'exited' : 'running',
-        startupCommand: undefined,
-        service: attached.service,
-        shellActivity: attached.shellActivity,
-        exitCode: attached.exitCode,
-        agent: attached.agent,
-        agentRevision: attached.agentRevision,
-        cwd: attached.cwd,
-        error: undefined,
-      })
-      for (const event of pending.splice(0)) apply(event)
-      fitAndResize()
-      if (live()) await window.desktop.resizeTerminal(id, terminal.cols, terminal.rows).then(unwrap)
-    })().catch((error: unknown) => {
-      if (isDisposed()) return
+      const firstHostEvent = !hostEventSeen
+      hostEventSeen = true
+      if (event === 'connected') {
+        if (lostHost || (firstHostEvent && !attachmentId)) {
+          lostHost = false
+          setRecovery('reconnecting')
+          attach(false)
+        }
+        return
+      }
+      if (
+        useWorkspace.getState().tabs.find((item) => item.id === id)?.status === 'exited' &&
+        connected
+      )
+        return
+      lostHost = true
+      connected = false
+      closing = false
+      if (container) container.inert = false
       terminal.options.disableStdin = true
-      useWorkspace.getState().updateTab(id, {
-        status: 'error',
-        error: error instanceof Error ? error.message : String(error),
+      attachEpoch++
+      attachmentId = undefined
+      pending.length = 0
+      setRecovery(event)
+    }
+    const stopHost = window.desktop.onTerminalHost(hostChanged)
+    void window.desktop
+      .terminalHostState()
+      .then(unwrap)
+      .then((state) => {
+        if (disposed || hostEventSeen) return
+        if (state === 'connected') attach(true)
+        else hostChanged(state)
       })
-    })
+      .catch((error: unknown) => {
+        if (!disposed && !hostEventSeen)
+          useWorkspace.getState().updateTab(id, { status: 'error', error: String(error) })
+      })
     return () => {
       disposed = true
+      retryAttach.current = undefined
+      retryCreate.current = undefined
+      setHasConnected(false)
+      setCreateFailed(false)
+      setDismissedError(undefined)
       readingOffset.current = scrolling.offset
       if (document.activeElement === textarea) onInputBlur()
       textarea.removeEventListener('focus', onInputFocus)
@@ -296,8 +417,10 @@ export function TerminalView({
       stopAppearance()
       stopTheme()
       appearance.dispose()
+      stopHost()
+      if (wakeFrame !== undefined) cancelAnimationFrame(wakeFrame)
       unsubscribe()
-      void window.desktop.detachTerminal(id, attachmentId).catch(() => {})
+      if (attachmentId) void window.desktop.detachTerminal(id, attachmentId).catch(() => {})
       resize.dispose()
       renderer.dispose()
       terminal.dispose()
@@ -334,6 +457,32 @@ export function TerminalView({
     return () => cancelAnimationFrame(frame)
   }, [focused, id, focusVersion])
 
+  const isHostRecovering = recovery === 'reconnecting' || recovery === 'disconnected'
+  const showAttachFailed = recovery === 'attach-failed' && !tab.closingStatus
+  const showStartupError = !recovery && !hasConnected && !!tab.error && !tab.closingStatus
+  const showRuntimeError =
+    !recovery && hasConnected && !!tab.error && dismissedError !== tab.error && !tab.closingStatus
+  const isScreenDimmed = isHostRecovering || showAttachFailed || status === 'exited'
+
+  const reopenTerminal = () => {
+    const state = useWorkspace.getState()
+    if (tab.service?.commandId) {
+      const hasCommand = state.preferences.quickCommands.some(
+        (command) => command.id === tab.service?.commandId,
+      )
+      if (hasCommand) {
+        try {
+          state.runQuickCommand(tab.service.commandId, tab.workspaceId)
+          return
+        } catch (cause) {
+          console.error(cause)
+          return
+        }
+      }
+    }
+    state.newTerminal(tab.kind === 'agent' ? tab.provider : undefined, tab.workspaceId)
+  }
+
   return (
     <section
       aria-label={compactPath(tab.cwd || tab.projectPath)}
@@ -343,22 +492,45 @@ export function TerminalView({
       style={{ display: active ? 'flex' : 'none' }}
       className="terminal-view col-start-1 row-start-1 size-full min-h-0 min-w-0 flex-col"
     >
-      {tab.error && !tab.closingStatus && (
-        <p
-          role="alert"
-          className="terminal-error-banner mb-2 shrink-0 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-destructive"
-        >
-          {tab.error}
-        </p>
-      )}
-      {status === 'exited' && (
-        <output className="terminal-exited-status shrink-0 pb-2 text-app-muted-foreground">
-          Exited · 退出码 {tab.exitCode ?? '未知'} · 请新建终端继续。
-        </output>
-      )}
       <div className="terminal-screen-container relative min-h-0 flex-1 overflow-hidden">
-        <div ref={host} className="terminal-screen size-full overflow-hidden" />
+        <div
+          ref={host}
+          className="terminal-screen size-full overflow-hidden"
+          data-dimmed={isScreenDimmed || undefined}
+        />
+        {showAttachFailed && (
+          <TerminalPaneErrorOverlay
+            rawError={tab.error}
+            retryLabel="重连"
+            onRetry={() => retryAttach.current?.()}
+          />
+        )}
+        {showRuntimeError && (
+          <TerminalPaneErrorOverlay
+            rawError={tab.error}
+            onDismiss={() => setDismissedError(tab.error)}
+          />
+        )}
+        {showStartupError && (
+          <TerminalStartupError
+            error={tab.error!}
+            onRetry={createFailed ? () => retryCreate.current?.() : undefined}
+            onClose={
+              !removingWorkspace ? () => void useWorkspace.getState().closePane(id) : undefined
+            }
+          />
+        )}
       </div>
+      {status === 'exited' && !tab.closingStatus && (
+        <TerminalExitedFooter
+          exitCode={tab.exitCode}
+          reopenLabel={tab.service ? '重新启动' : '新建终端'}
+          canReopen={canOpenAnotherTerminal}
+          canClose={!removingWorkspace}
+          onReopen={reopenTerminal}
+          onClose={() => void useWorkspace.getState().closePane(id)}
+        />
+      )}
     </section>
   )
 }

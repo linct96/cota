@@ -29,6 +29,21 @@ describe('Agent Hook detection', () => {
     expect(await readdir(root)).toEqual(['bin'])
   })
 
+  it.skipIf(process.platform === 'win32').each(['bash', 'zsh'])(
+    'recreates missing %s startup scripts in a live Host',
+    async (shell) => {
+      const env: Record<string, string> = { HOME: root, PATH: join(root, 'bin') }
+      const prepare = () =>
+        prepareAgentShell(`/bin/${shell}`, env, join(root, 'runtime'), 'echo ready')
+      const args = (await prepare())!
+      const file = shell === 'bash' ? args[1] : join(env.ZDOTDIR, '.zlogin')
+      const original = await readFile(file, 'utf8')
+      await rm(file)
+      await Promise.all([prepare(), prepare()])
+      expect(await readFile(file, 'utf8')).toBe(original)
+    },
+  )
+
   it('preserves user-owned Pi extensions and honors installation locks', async () => {
     const env = { HOME: root, PATH: join(root, 'bin') }
     const piPath = hookFiles('pi', env).config

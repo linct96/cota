@@ -92,6 +92,18 @@ async function prepareSplitPriority() {
 
 describe('Terminal tabs and split panes', () => {
   it('creates split panes in one tab and persists the resized layout', async () => {
+  it('restores input eligibility after attach failure without requiring a newer Agent revision', async () => {
+    const store = () => useWorkspace.getState()
+    await store().bootstrap()
+    await store().openProject()
+    const { id } = store().tabs[0]
+    store().updateTab(id, { status: 'error', error: 'attach failed', agentRevision: 7 })
+    store().updateTab(id, { status: 'running', agentRevision: 6 })
+    expect(store().tabs[0]).toMatchObject({ status: 'error', agentRevision: 7 })
+    store().updateTab(id, { status: 'running', error: undefined, agentRevision: 7 })
+    expect(store().tabs[0]).toMatchObject({ status: 'running', error: undefined, agentRevision: 7 })
+  })
+
     const store = () => useWorkspace.getState()
     const splitShortcuts = ['split-terminal', 'split-terminal-down'] as const
     await store().bootstrap()
@@ -218,7 +230,7 @@ describe('Terminal tabs and split panes', () => {
     let activeDuringClosing: string | undefined
     vi.mocked(api.closeTerminal).mockImplementationOnce(() => {
       store().shortcut('close-terminal')
-      vi.mocked(api.onTerminal).mock.calls.at(-1)![0]({
+      vi.mocked(api.onTerminal).mock.calls.at(-1)![1]({
         type: 'closing',
         id: a.id,
         closing: true,
@@ -525,7 +537,8 @@ describe('Terminal tabs and split panes', () => {
     })
     await useWorkspace.getState().closeTab(tab.id)
     expect(api.closeTerminal).toHaveBeenCalledOnce()
-    const onTerminal = vi.mocked(api.onTerminal).mock.calls.at(-1)![0]
+    const [id, onTerminal] = vi.mocked(api.onTerminal).mock.calls.at(-1)!
+    expect(id).toBe(tab.id)
     onTerminal({ type: 'closing', id: tab.id, closing: true })
     expect(useWorkspace.getState().tabs).toEqual([])
     expect(useWorkspace.getState().activeTabs).toEqual({})
@@ -578,7 +591,7 @@ describe('Terminal tabs and split panes', () => {
       vi.mocked(api.closeTerminal).mockImplementationOnce(() => {
         try {
           if (outcome === 'rejected') {
-            const onTerminal = vi.mocked(api.onTerminal).mock.calls.at(-1)![0]
+            const onTerminal = vi.mocked(api.onTerminal).mock.calls.at(-1)![1]
             onTerminal({ type: 'closing', id: tab.id, closing: true })
             expect(useWorkspace.getState().tabs).toEqual([])
             onTerminal({ type: 'exit', id: tab.id, attachmentId: 'closing-view', exitCode: 1 })

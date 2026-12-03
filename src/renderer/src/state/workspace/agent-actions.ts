@@ -10,9 +10,19 @@ export const createAgentActions: StateCreator<
 > = (set, get) => {
   return {
     receiveAgent(event) {
+      if (event.type === 'connected') {
+        if (get().agentConnectionLost)
+          set((state) => ({
+            agentConnectionLost: false,
+            pendingAgentUpdates: {},
+            tabs: state.tabs.map((tab) => ({ ...tab, agent: undefined, agentRevision: undefined })),
+          }))
+        return
+      }
       if (event.type === 'disconnected') {
         set((state) => ({
           agentConnectionLost: true,
+          pendingAgentUpdates: {},
           tabs: state.tabs.map((tab) =>
             tab.agent
               ? {
@@ -25,7 +35,7 @@ export const createAgentActions: StateCreator<
                     waitingChildren: 0,
                     unread: false,
                     observability: 'unavailable',
-                    observabilityReason: 'Terminal Host 已断开；重新打开应用后尝试恢复。',
+                    observabilityReason: 'Terminal Host 已断开。',
                   },
                 }
               : tab,

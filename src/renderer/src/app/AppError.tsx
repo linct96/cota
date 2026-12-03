@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { unwrap } from '../../../shared/contracts'
 import { TriangleAlert } from 'lucide-react'
@@ -7,13 +7,51 @@ import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { WindowControls } from './WindowControls'
 import { errorDetails } from '@/lib/error-details'
+import { useWorkspace } from '@/state/workspace'
 
 export function AppError({ error }: ErrorComponentProps) {
   const [closing, setClosing] = useState(false)
   const [cleanupError, setCleanupError] = useState<string>()
+  const [canRetry, setCanRetry] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const bootstrapError = useWorkspace((state) => state.bootstrapError)
+
+  useEffect(() => {
+    if (!bootstrapError || closing) return
+    let disposed = false
+    // Reload only the renderer after transport recovery; the original Host and its sessions survive.
+    const stop = window.desktop.onTerminalHost((event) => {
+      if (!disposed && event === 'connected') window.location.reload()
+    })
+    void window.desktop
+      .terminalHostState()
+      .then((state) => {
+        if (!disposed) setCanRetry(state.ok)
+      })
+      .catch(console.warn)
+    return () => {
+      disposed = true
+      stop()
+    }
+  }, [bootstrapError, closing])
+
+  async function retryConnection() {
+    setRetrying(true)
+    try {
+      if (unwrap(await window.desktop.terminalHostState()) === 'connected') {
+        window.location.reload()
+        return
+      }
+      unwrap(await window.desktop.retryTerminalHost())
+    } catch (cause) {
+      console.warn(cause)
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   async function forceClose() {
-    if (closing) return
+    if (closing || retrying) return
     setClosing(true)
     setCleanupError(undefined)
     try {
@@ -47,10 +85,20 @@ export function AppError({ error }: ErrorComponentProps) {
               强制关闭将结束所有终端与后台任务并退出应用，未保存的内容可能丢失。
             </EmptyDescription>
           </EmptyHeader>
+          {canRetry && (
+            <Button
+              className="app-error-retry"
+              variant="outline"
+              disabled={retrying || closing}
+              onClick={() => void retryConnection()}
+            >
+              {retrying ? '正在重连…' : '重试连接'}
+            </Button>
+          )}
           <Button
             className="app-error-exit"
             variant="destructive"
-            disabled={closing}
+            disabled={closing || retrying}
             aria-busy={closing}
             onClick={() => void forceClose()}
           >

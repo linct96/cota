@@ -31,6 +31,8 @@
 - `app/ipc.ts` 统一验证发送方并包装 IPC 结果；业务域仍负责参数、账号、仓库和目录身份校验。
 - `WorktreeManager` 保留对外生命周期接口；其内部模块共享同一个 `WorktreeAccess` 和仓库锁，禁止另建锁绕过授权或确认后的复验。
 - `TerminalManager` 持有会话集合和关闭状态；创建、输出及 Agent 集成模块使用同一批会话，不复制运行状态。
+- `HostClient` 将单次请求超时与连接失效分开。断开后，只尝试接回原 Host 并重新挂载会话，不重放操作，也不启动替代 Host。唤醒时使用只读 `hasLive` 探测；健康连接不重建。
+- Host 诊断写在 Electron `userData/terminal-host/` 的 `client.log` 和 `server.log` 中，各自保留一份轮换文件；不写入凭据、终端输入、输出或快照。已运行的旧 Host 仍兼容，但只会有客户端诊断。
 - `CodeHostingService` 持有评审创建锁和持久化防重复保护；`context.ts` 只负责端点发现、账号扫描缓存和上下文代次，预检不替代提交前校验。
 - `validation/index.ts` 是稳定的校验入口；目录内文件直接依赖具体校验模块，避免通过入口反向循环依赖。
 - 主进程可以依赖 `shared/`，但 `shared/` 不依赖主进程；禁止通过渲染进程模块复用业务逻辑。

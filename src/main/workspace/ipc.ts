@@ -28,6 +28,19 @@ export function registerWorkspaceIPC(deps: {
 }): void {
   const { handle, config, manager, worktrees, worktreeSetups, git, lifecycle, renderer } = deps
   const assertLifecycle = () => lifecycle.assertAvailable()
+  const terminalRemoval = () => {
+    const generation = manager.connectionGeneration
+    return {
+      sessions: () => {
+        manager.assertConnection(generation)
+        return manager.request('list', [])
+      },
+      close: (id: string) => {
+        manager.assertConnection(generation)
+        return manager.request('close', [id])
+      },
+    }
+  }
 
   async function removeTarget(target: RemovalTarget): Promise<boolean> {
     if (
@@ -38,6 +51,7 @@ export function registerWorkspaceIPC(deps: {
       lifecycle.closingTabs.size
     )
       return false
+    const generation = manager.connectionGeneration
     lifecycle.removingWorkspace = target
     try {
       await config.flush()
@@ -47,6 +61,7 @@ export function registerWorkspaceIPC(deps: {
       if (workspaceId) {
         const workspace = { projectPath, workspaceId }
         config.assertBaseWorkspaceRemovable(workspace)
+        manager.assertConnection(generation)
         await manager.request('closeWorkspace', [workspace])
         await config.closeWorkspace(workspace)
       } else {
@@ -56,6 +71,7 @@ export function registerWorkspaceIPC(deps: {
           )
         )
           throw new Error('请先停止项目中的工作树初始化，再移除项目。')
+        manager.assertConnection(generation)
         await manager.request('closeProject', [projectPath])
         await config.removeProject(projectPath)
       }
@@ -72,7 +88,7 @@ export function registerWorkspaceIPC(deps: {
 
   handle('app:bootstrap', async () => {
     renderer.ready = true
-    const sessions = await manager.request('list', [])
+    const sessions = await manager.bootstrapRequest('list', [])
     const initial = config.snapshot()
     const worktreeScans: Record<string, WorktreeScan> = Object.fromEntries(
       await Promise.all(
@@ -109,8 +125,8 @@ export function registerWorkspaceIPC(deps: {
           worktreeId: record.id,
         })
     }
-    await manager.request('setScrollback', [config.snapshot().preferences.scrollback])
-    const currentSessions = await manager.request('list', [])
+    await manager.bootstrapRequest('setScrollback', [config.snapshot().preferences.scrollback])
+    const currentSessions = await manager.bootstrapRequest('list', [])
     const result = {
       config: config.snapshot(),
       sessions: currentSessions,
@@ -213,12 +229,12 @@ export function registerWorkspaceIPC(deps: {
     assertLifecycle()
     if (lifecycle.closingTabs.size) throw new Error('终端正在关闭，请稍后再删除工作树。')
     if (typeof deleteBranch !== 'boolean') throw new Error('删除分支参数无效。')
+    const terminals = terminalRemoval()
     return git.withBranchInvalidation(
       () =>
         worktrees.removeWorktree(id, {
           deleteBranch,
-          sessions: () => manager.request('list', []),
-          close: (candidateId) => manager.request('close', [candidateId]),
+          ...terminals,
           confirm: (check, force) => {
             let branchDescription = ''
             if (check.currentBranch)
@@ -244,11 +260,11 @@ export function registerWorkspaceIPC(deps: {
   handle('git:unlink-worktree', (id: string) => {
     assertLifecycle()
     if (lifecycle.closingTabs.size) throw new Error('终端正在关闭，请稍后再移除关联。')
+    const terminals = terminalRemoval()
     return git.withBranchInvalidation(
       () =>
         worktrees.unlinkWorktree(id, {
-          sessions: () => manager.request('list', []),
-          close: (candidateId) => manager.request('close', [candidateId]),
+          ...terminals,
           confirm: () =>
             renderer.confirm({
               title: '移除工作区关联',

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { homedir } from 'node:os'
 import { inspectAgentHook } from './managed'
@@ -223,7 +223,23 @@ Remove-Variable cotaCommand -ErrorAction SilentlyContinue
     runtime,
     `shell-${name}${codex ? '-codex' : ''}${startupCommand === undefined ? '' : '-command'}${activity ? '-activity' : ''}`,
   )
+  const files = name === 'bash' ? ['rcfile'] : ['.zshenv', '.zprofile', '.zshrc', '.zlogin']
   let preparation = preparations.get(directory)
+  if (preparation) {
+    await preparation
+    // A live Host can outlast the temp files it generated.
+    const intact = await Promise.all(files.map((file) => access(join(directory, file)))).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return false
+      },
+    )
+    if (!intact) {
+      if (preparations.get(directory) === preparation) preparations.delete(directory)
+      preparation = preparations.get(directory)
+    }
+  }
   if (!preparation) {
     preparation = (async () => {
       await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -247,7 +263,7 @@ ${startup}`,
         )
         return
       }
-      for (const file of ['.zshenv', '.zprofile', '.zshrc', '.zlogin']) {
+      for (const file of files) {
         const source = `export ZDOTDIR="$COTA_SHELL_SOURCE"
 if [[ -r "$COTA_SHELL_SOURCE/${file}" ]]; then
   source "$COTA_SHELL_SOURCE/${file}"

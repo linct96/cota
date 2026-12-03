@@ -55,14 +55,23 @@ export type HostMessage =
 export function sendMessage(socket: Socket, value: HostMessage): void {
   const frame = `${JSON.stringify(value)}\n`
   if (Buffer.byteLength(frame) > MAX_FRAME) throw new Error('终端快照过大，无法传输。')
-  if (socket.destroyed || socket.writableLength > 2 * 1024 * 1024) {
+  if (socket.destroyed) throw Object.assign(new Error('终端连接已断开。'), { code: 'CLOSED' })
+  if (socket.writableLength > 2 * 1024 * 1024) {
     socket.destroy()
-    throw new Error('终端连接已断开或读取过慢。')
+    throw Object.assign(new Error('终端接收过慢，连接已断开。'), { code: 'BACKLOG' })
   }
   socket.write(frame)
 }
 
-export function readMessages(socket: Socket, receive: (value: HostMessage) => void): void {
+export function readMessages(
+  socket: Socket,
+  receive: (value: HostMessage) => void,
+  invalid: (reason: string) => void = () => {},
+): void {
+  const rejectFrame = (reason: string) => {
+    invalid(reason)
+    socket.destroy()
+  }
   let chunks: Buffer[] = []
   let size = 0
   socket.on('data', (chunk: Buffer) => {
@@ -70,7 +79,7 @@ export function readMessages(socket: Socket, receive: (value: HostMessage) => vo
     for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
       const part = chunk.subarray(start, end)
       size += part.length
-      if (size > MAX_FRAME) return socket.destroy()
+      if (size > MAX_FRAME) return rejectFrame('oversized-frame')
       chunks.push(part)
       try {
         const value: unknown = JSON.parse(Buffer.concat(chunks, size).toString('utf8'))
@@ -78,8 +87,7 @@ export function readMessages(socket: Socket, receive: (value: HostMessage) => vo
           throw new Error('协议消息无效。')
         receive(value as HostMessage)
       } catch {
-        socket.destroy()
-        return
+        return rejectFrame('invalid-frame')
       }
       chunks = []
       size = 0
@@ -88,6 +96,6 @@ export function readMessages(socket: Socket, receive: (value: HostMessage) => vo
     const part = chunk.subarray(start)
     if (part.length) chunks.push(part)
     size += part.length
-    if (size > MAX_FRAME) socket.destroy()
+    if (size > MAX_FRAME) rejectFrame('oversized-frame')
   })
 }

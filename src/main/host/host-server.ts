@@ -8,8 +8,24 @@ import { HOST_PROTOCOL, readMessages, sendMessage } from './host-protocol'
 import type { HostMessage, HostMethods, ResolvedTerminalCreate } from './host-protocol'
 import { absolutePath, terminalId } from '../validation'
 import type { AttachTerminal, WorkspaceTarget } from '../../shared/contracts'
+import { hostErrorCode } from './host-diagnostics'
+import type { HostDiagnostic } from './host-diagnostics'
 
-export async function startHost(directory: string, token: string, onStopped = () => {}) {
+export async function startHost(
+  directory: string,
+  token: string,
+  onStopped = () => {},
+  log: HostDiagnostic = () => {},
+) {
+  const send = (socket: Socket, message: HostMessage) => {
+    const queuedBytes = socket.writableLength
+    try {
+      sendMessage(socket, message)
+    } catch (error) {
+      log('send-failed', { type: message.type, queuedBytes, code: hostErrorCode(error) })
+      throw error
+    }
+  }
   const clients = new Map<Socket, Map<string, string>>()
   const authenticatedClients = new Set<Socket>()
   const agentPath = hostEndpoint(directory, 'agent')
@@ -18,7 +34,7 @@ export async function startHost(directory: string, token: string, onStopped = ()
       for (const [socket, attachments] of clients) {
         if (attachments.get(event.id) !== event.attachmentId) continue
         try {
-          sendMessage(socket, { type: 'event', event })
+          send(socket, { type: 'event', event })
         } catch {
           socket.destroy()
         }
@@ -27,7 +43,7 @@ export async function startHost(directory: string, token: string, onStopped = ()
     (event) => {
       for (const socket of authenticatedClients) {
         try {
-          sendMessage(socket, { type: 'agent', event })
+          send(socket, { type: 'agent', event })
         } catch {
           socket.destroy()
         }
@@ -47,7 +63,10 @@ export async function startHost(directory: string, token: string, onStopped = ()
     clients.set(socket, attachments)
     let authenticated = false
     const authTimer = setTimeout(() => socket.destroy(), 5000)
-    socket.on('error', () => socket.destroy())
+    socket.on('error', (error) => {
+      log('socket-error', { code: hostErrorCode(error) })
+      socket.destroy()
+    })
     socket.on('close', () => {
       clearTimeout(authTimer)
       for (const [id, attachmentId] of attachments) manager.detach(id, attachmentId)
@@ -110,62 +129,66 @@ export async function startHost(directory: string, token: string, onStopped = ()
           throw new Error('未知的终端 Host 操作。')
       }
     }
-    readMessages(socket, (message: HostMessage) => {
-      if (
-        message.type !== 'request' ||
-        !Number.isSafeInteger(message.id) ||
-        !Array.isArray(message.args)
-      ) {
-        socket.destroy()
-        return
-      }
-      const request = message
-      void (async () => {
-        try {
-          let value: unknown
-          if (!authenticated) {
-            const candidate = request.args[0]
-            if (
-              request.method !== 'hello' ||
-              request.args[1] !== HOST_PROTOCOL ||
-              typeof candidate !== 'string' ||
-              Buffer.byteLength(candidate) !== Buffer.byteLength(token) ||
-              !timingSafeEqual(Buffer.from(candidate), Buffer.from(token))
-            ) {
-              socket.destroy()
-              return
-            }
-            authenticated = true
-            authenticatedClients.add(socket)
-            clearTimeout(authTimer)
-          } else value = await dispatch(request.method, request.args)
-          sendMessage(socket, { type: 'response', id: request.id, ok: true, value })
-          if (request.method === 'shutdown') void stop()
-        } catch (error) {
-          if (
-            request.method === 'attach' &&
-            request.args[0] &&
-            typeof request.args[0] === 'object'
-          ) {
-            const options = request.args[0] as AttachTerminal
-            if (attachments.get(options.id) === options.attachmentId) {
-              manager.detach(options.id, options.attachmentId)
-              attachments.delete(options.id)
-            }
-          }
-          try {
-            sendMessage(socket, {
-              type: 'response',
-              id: request.id,
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-            })
-          } catch {
-            socket.destroy()
-          }
+    readMessages(
+      socket,
+      (message: HostMessage) => {
+        if (
+          message.type !== 'request' ||
+          !Number.isSafeInteger(message.id) ||
+          !Array.isArray(message.args)
+        ) {
+          socket.destroy()
+          return
         }
-      })()
-    })
+        const request = message
+        void (async () => {
+          try {
+            let value: unknown
+            if (!authenticated) {
+              const candidate = request.args[0]
+              if (
+                request.method !== 'hello' ||
+                request.args[1] !== HOST_PROTOCOL ||
+                typeof candidate !== 'string' ||
+                Buffer.byteLength(candidate) !== Buffer.byteLength(token) ||
+                !timingSafeEqual(Buffer.from(candidate), Buffer.from(token))
+              ) {
+                socket.destroy()
+                return
+              }
+              authenticated = true
+              authenticatedClients.add(socket)
+              clearTimeout(authTimer)
+            } else value = await dispatch(request.method, request.args)
+            send(socket, { type: 'response', id: request.id, ok: true, value })
+            if (request.method === 'shutdown') void stop()
+          } catch (error) {
+            if (
+              request.method === 'attach' &&
+              request.args[0] &&
+              typeof request.args[0] === 'object'
+            ) {
+              const options = request.args[0] as AttachTerminal
+              if (attachments.get(options.id) === options.attachmentId) {
+                manager.detach(options.id, options.attachmentId)
+                attachments.delete(options.id)
+              }
+            }
+            try {
+              send(socket, {
+                type: 'response',
+                id: request.id,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              })
+            } catch {
+              socket.destroy()
+            }
+          }
+        })()
+      },
+      (reason) => log('invalid-frame', { reason }),
+    )
   })
   try {
     await new Promise<void>((resolve, reject) => {
