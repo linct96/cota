@@ -118,6 +118,7 @@ export function AgentSettings() {
   const pendingBatch = useRef(false)
   const pendingChecks = useRef(new Set<AgentProvider>())
   const pendingUpdates = useRef(new Set<AgentProvider>())
+  const pendingProgress = useRef(new Set<AgentProvider>())
   useEffect(() => {
     let disposed = false
     const received = new Set<AgentProvider>()
@@ -129,6 +130,9 @@ export function AgentSettings() {
           ? current.filter((item) => item.id !== run.id)
           : [...current.filter((item) => item.provider !== run.provider), run],
       )
+      // Open once the terminal exists, without reopening a dialog the user closes.
+      if (!removed && run.status === 'running' && pendingProgress.current.delete(run.provider))
+        setProgressProvider(run.provider)
     })
     void window.desktop
       .listAgentCliInstalls()
@@ -145,7 +149,7 @@ export function AgentSettings() {
       disposed = true
       unsubscribe()
     }
-  }, [])
+  }, [setProgressProvider])
   function setOperationError(provider: AgentProvider, cause?: unknown, retryCheck = false) {
     setOperationErrors((current) => ({
       ...current,
@@ -230,6 +234,7 @@ export function AgentSettings() {
     )
       return
     pendingUpdates.current.add(provider)
+    pendingProgress.current.add(provider)
     setUpdatingProviders([...pendingUpdates.current])
     setOperationError(provider)
     try {
@@ -238,6 +243,7 @@ export function AgentSettings() {
       setOperationError(provider, cause)
     } finally {
       pendingUpdates.current.delete(provider)
+      pendingProgress.current.delete(provider)
       setUpdatingProviders([...pendingUpdates.current])
     }
   }
