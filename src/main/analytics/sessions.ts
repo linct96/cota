@@ -1,6 +1,9 @@
 import { createReadStream } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { basename, dirname, extname, join, parse } from 'node:path'
+import type { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { createZstdDecompress } from 'node:zlib'
 import type { UsageProduct, UsageTokens } from '../../shared/usage-analytics'
 import { object } from '../accounts/files'
 import { readSessionCache, sessionFingerprint, writeSessionCache } from './session-cache'
@@ -23,8 +26,18 @@ export interface UsageRecord {
   turns: number
 }
 
+export interface TtftSample {
+  timestamp: number
+  session: string
+  turn: string
+  provider: string
+  model: string
+  ms: number
+}
+
 export interface SessionScan {
   records: UsageRecord[]
+  ttftSamples: TtftSample[]
   skippedFiles: number
   skippedRecords: number
 }
@@ -194,19 +207,24 @@ async function readLines(
       scanUsage(part)
     } else parts.push(part)
   }
-  for await (const raw of createReadStream(path)) {
-    const chunk = raw as Buffer
-    let start = 0
-    let end = chunk.indexOf(10, start)
-    while (end >= 0) {
-      append(chunk.subarray(start, end))
-      finish()
-      start = end + 1
-      end = chunk.indexOf(10, start)
+  const read = async (stream: Readable) => {
+    for await (const raw of stream) {
+      const chunk = raw as Buffer
+      let start = 0
+      let end = chunk.indexOf(10, start)
+      while (end >= 0) {
+        append(chunk.subarray(start, end))
+        finish()
+        start = end + 1
+        end = chunk.indexOf(10, start)
+      }
+      if (start < chunk.length) append(chunk.subarray(start))
     }
-    if (start < chunk.length) append(chunk.subarray(start))
+    finish()
   }
-  finish()
+  const stream = createReadStream(path)
+  if (path.endsWith('.jsonl.zst')) await pipeline(stream, createZstdDecompress(), read)
+  else await read(stream)
   return skipped
 }
 
@@ -221,12 +239,20 @@ function addRecord(records: Map<string, UsageRecord>, id: string, record: UsageR
   if (records.size > MAX_RECORDS) throw new Error('会话记录过多，无法完成统计。')
 }
 
+function addTtftSample(samples: Map<string, TtftSample>, sample: TtftSample): void {
+  const id = key(sample.session, sample.turn)
+  const previous = samples.get(id)
+  if (!previous || sample.timestamp > previous.timestamp) samples.set(id, sample)
+  if (samples.size > MAX_RECORDS) throw new Error('会话记录过多，无法完成统计。')
+}
+
 export async function scanSessions(
   product: UsageProduct,
   roots: string[],
   cachePath?: string,
 ): Promise<SessionScan> {
   const records = new Map<string, UsageRecord>()
+  const ttftSamples = new Map<string, TtftSample>()
   const cachedFiles = await readSessionCache(cachePath, product, roots)
   const nextCache = new Map<string, CachedSession>()
   let cacheChanged = false
@@ -265,7 +291,8 @@ export async function scanSessions(
           ? depth !== 3 || entry.name !== 'transcript.jsonl'
           : product === 'grok'
             ? entry.name !== 'updates.jsonl'
-            : extname(entry.name) !== '.jsonl')
+            : extname(entry.name) !== '.jsonl' &&
+              !(product === 'codex' && entry.name.endsWith('.jsonl.zst')))
       )
         continue
       const fileRecords = new Map<string, UsageRecord>()
@@ -273,13 +300,17 @@ export async function scanSessions(
         if (cachePath) addRecord(fileRecords, id, record)
         addRecord(records, id, record)
       }
+      const fileTtftSamples = new Map<string, TtftSample>()
       const skippedBefore = skippedRecords
       let session = product === 'agy' ? basename(dirname(dirname(directory))) : path
       let model = ''
       let provider = ''
       let turn = ''
       let previous: UsageTokens | undefined
+      let codexReset = 0
       const piModels = new Map<string, { provider: string; model: string; api: string }>()
+      const codexModels = new Map<string, { provider: string; model: string }>()
+      let codexSessionProvider = ''
       const topSession =
         product === 'claude' &&
         dirname(path).endsWith(`${process.platform === 'win32' ? '\\' : '/'}subagents`)
@@ -291,6 +322,7 @@ export async function scanSessions(
         if (fingerprint && cached?.fingerprint === fingerprint) {
           nextCache.set(path, cached)
           for (const [id, record] of cached.records) addRecord(records, id, record)
+          for (const sample of cached.ttftSamples) addTtftSample(ttftSamples, sample)
           skippedRecords += cached.skippedRecords
           continue
         }
@@ -340,11 +372,28 @@ export async function scanSessions(
           if (product === 'codex') {
             if (row.type === 'session_meta') {
               session = string(payload.id) || session
-              provider = string(payload.model_provider) || provider
+              codexSessionProvider = string(payload.model_provider)
+              provider = codexSessionProvider || provider
             } else if (row.type === 'turn_context') {
               model = string(payload.model)
-              provider = string(payload.model_provider) || provider
+              provider = string(payload.model_provider) || codexSessionProvider
               turn = string(payload.turn_id)
+              if (turn && model) codexModels.set(turn, { provider, model })
+              if (codexModels.size > MAX_RECORDS) throw new Error('会话记录过多，无法完成统计。')
+            } else if (row.type === 'event_msg' && payload.type === 'task_complete') {
+              const turnId = string(payload.turn_id)
+              const modelInfo = codexModels.get(turnId)
+              const ms = count(payload.time_to_first_token_ms)
+              const timestamp = time(row.timestamp)
+              if (modelInfo && ms !== null && timestamp !== null) {
+                addTtftSample(fileTtftSamples, {
+                  session,
+                  turn: turnId,
+                  timestamp,
+                  ms,
+                  ...modelInfo,
+                })
+              }
             } else if (row.type === 'event_msg' && payload.type === 'token_count') {
               const info = object(payload.info)
               if (!info.total_token_usage) {
@@ -357,15 +406,23 @@ export async function scanSessions(
                 skippedRecords++
                 return
               }
-              const change = delta(current, previous)
+              const snapshot = JSON.stringify(current)
+              let change = delta(current, previous)
               previous = current
               if (!change) {
-                skippedRecords++
-                return
+                // A reset starts with a cumulative snapshot equal to the last request's usage.
+                const lastRequest = codexTokens(info.last_token_usage)
+                if (snapshot === JSON.stringify(lastRequest)) {
+                  codexReset++
+                  change = current
+                } else {
+                  skippedRecords++
+                  return
+                }
               }
               if (!change.total) return
               const part = { provider, model, tokens: change, cost: null, turns: 1 }
-              add(key(product, session, turn, JSON.stringify(current)), {
+              add(key(product, session, turn, String(codexReset), snapshot), {
                 timestamp,
                 session,
                 turn: turn || `event:${index}`,
@@ -547,11 +604,13 @@ export async function scanSessions(
           })
         })
         skippedRecords += malformed
+        for (const sample of fileTtftSamples.values()) addTtftSample(ttftSamples, sample)
         // A live session can change while it is being read; never cache that partial snapshot.
         if (fingerprint && fingerprint === (await sessionFingerprint(path).catch(() => undefined)))
           nextCache.set(path, {
             fingerprint,
             records: [...fileRecords],
+            ttftSamples: [...fileTtftSamples.values()],
             skippedRecords: skippedRecords - skippedBefore,
           })
       } catch (error) {
@@ -562,5 +621,10 @@ export async function scanSessions(
   }
   if (cachePath && (cacheChanged || cachedFiles.size !== nextCache.size))
     await writeSessionCache(cachePath, product, roots, nextCache)
-  return { records: [...records.values()], skippedFiles, skippedRecords }
+  return {
+    records: [...records.values()],
+    ttftSamples: [...ttftSamples.values()],
+    skippedFiles,
+    skippedRecords,
+  }
 }

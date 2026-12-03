@@ -11,13 +11,22 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { Worker } from 'node:worker_threads'
+import { zstdCompressSync } from 'node:zlib'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { aggregateUsage } from '../../../src/main/analytics/aggregate'
+import { aggregateDashboard, aggregateUsage } from '../../../src/main/analytics/aggregate'
 import { ModelPrices, fetchModelPrices } from '../../../src/main/analytics/pricing'
 import { scanSessions } from '../../../src/main/analytics/sessions'
+import type { UsageRecord } from '../../../src/main/analytics/sessions'
 import * as sessionCache from '../../../src/main/analytics/session-cache'
 import { UsageAnalyticsService, sessionRoots } from '../../../src/main/analytics/service'
+import {
+  aggregateDashboardRange,
+  buildBreakdownRows,
+  buildFilteredDays,
+  resolveCustomBounds,
+  resolvePresetBounds,
+} from '../../../src/renderer/src/features/agents/dashboard/dashboard-aggregation'
 import type { ModelPrice, UsageProduct } from '../../../src/shared/usage-analytics'
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -73,9 +82,11 @@ afterEach(async () => {
 })
 
 describe('local usage analytics', () => {
-  it('counts unique Antigravity responses by CLI conversation, including cached input', async () => {
+  it('counts unique Antigravity responses across CLI and desktop, including cached input', async () => {
+    const cli = join(root, '.gemini', 'antigravity-cli', 'brain')
+    const desktop = join(root, '.gemini', 'antigravity', 'brain')
     const roots = sessionRoots('agy', root)
-    expect(roots).toEqual([join(root, '.gemini', 'antigravity-cli', 'brain')])
+    expect(roots).toEqual([cli, desktop])
     const response = {
       type: 'PLANNER_RESPONSE',
       created_at: timestamp,
@@ -85,28 +96,31 @@ describe('local usage analytics', () => {
       cache_read_tokens: 20,
       output_tokens: 3,
     }
-    const logs = (id: string) => join(roots[0], id, '.system_generated', 'logs', 'transcript.jsonl')
-    await jsonl(logs('first'), [
+    const logs = (source: string, id: string) =>
+      join(source, id, '.system_generated', 'logs', 'transcript.jsonl')
+    await jsonl(logs(cli, 'first'), [
       response,
       response,
       { type: 'USER_INPUT' },
       { ...response, step_index: 1, output_tokens: -1 },
     ])
-    await jsonl(logs('second'), [response])
-    await jsonl(join(roots[0], 'first', 'artifacts', 'logs', 'transcript.jsonl'), [response])
+    await jsonl(logs(cli, 'shared'), [response])
+    await jsonl(logs(desktop, 'shared'), [response])
+    await jsonl(logs(desktop, 'second'), [response])
+    await jsonl(join(cli, 'first', 'artifacts', 'logs', 'transcript.jsonl'), [response])
     const scan = await cachedScan('agy', roots)
     expect(scan.skippedRecords).toBe(1)
-    expect(scan.records.map((r) => r.session).sort()).toEqual(['first', 'second'])
+    expect(scan.records.map((r) => r.session).sort()).toEqual(['first', 'second', 'shared'])
     expect(aggregateUsage(scan, 'all', [], now)).toMatchObject({
-      total: { input: 44, cacheRead: 40, output: 6, total: 50 },
-      sessionCount: 2,
-      turnCount: 2,
+      total: { input: 66, cacheRead: 60, output: 9, total: 75 },
+      sessionCount: 3,
+      turnCount: 3,
       estimatedCost: null,
       models: [{ provider: 'google', model: response.model }],
     })
   })
 
-  it('deduplicates Codex cumulative snapshots and archived copies', async () => {
+  it('deduplicates Codex usage and TTFT across active sessions, compressed archives and cache', async () => {
     const snapshot = (input: number, output: number, cached: number, reasoning: number) => ({
       type: 'event_msg',
       timestamp,
@@ -122,19 +136,42 @@ describe('local usage analytics', () => {
         },
       },
     })
+    const context = (turn: string, provider?: string) => ({
+      type: 'turn_context',
+      payload: { model: 'model-a', turn_id: turn, model_provider: provider },
+    })
+    const complete = (turn: string, ms: number | null, hour = 10) => ({
+      type: 'event_msg',
+      timestamp: new Date(2025, 0, 10, hour).toISOString(),
+      payload: { type: 'task_complete', turn_id: turn, time_to_first_token_ms: ms },
+    })
     const rows = [
       { type: 'session_meta', payload: { id: 'session', model_provider: 'openai' } },
-      { type: 'turn_context', payload: { model: 'model-a', turn_id: 'turn' } },
+      context('turn'),
       snapshot(100, 10, 20, 3),
       snapshot(100, 10, 20, 3),
       snapshot(160, 20, 40, 4),
+      complete('turn', 1200),
     ]
     await jsonl(join(root, 'sessions', 'one.jsonl'), rows, '{incomplete')
-    await jsonl(join(root, 'archived_sessions', 'one.jsonl'), rows)
-    const scan = await cachedScan('codex', [
-      join(root, 'sessions'),
-      join(root, 'archived_sessions'),
-    ])
+    const archiveDir = join(root, 'archived_sessions')
+    await mkdir(archiveDir)
+    const archived = [
+      ...rows,
+      context('relay', 'relay'),
+      context('second'),
+      complete('relay', 900, 8),
+      complete('second', 3400),
+      complete('unmatched', 1),
+      context('invalid'),
+      complete('invalid', null),
+      complete('invalid', -1),
+    ]
+    await writeFile(
+      join(archiveDir, 'one.jsonl.zst'),
+      zstdCompressSync(Buffer.from(archived.map((row) => JSON.stringify(row)).join('\n'))),
+    )
+    const scan = await cachedScan('codex', [join(root, 'sessions'), archiveDir])
     const result = aggregateUsage(scan, 'today', [price], now)
     expect(result.total).toEqual({
       input: 160,
@@ -150,6 +187,93 @@ describe('local usage analytics', () => {
     expect(result.unpricedRecords).toBe(0)
     expect(result.estimatedCost).toBeCloseTo((120 * 2 + 20 * 10 + 40 * 0.2) / 1_000_000)
     expect(result.trend[10].total).toBe(180)
+
+    const dashboard = aggregateDashboard([{ product: 'codex', scan }], [price], now)
+    const products = new Set<UsageProduct>(['codex'])
+    const days = buildFilteredDays(dashboard, products)
+    const end = days.length - 1
+    const range = aggregateDashboardRange(dashboard, days, products, end, end)
+    expect(range).toMatchObject({ ttftSamples: 3, p50: 1200, p95: 3400, turns: 1 })
+    expect(range.ttftAvgMs).toBeCloseTo(5500 / 3)
+    expect(range.hourly[8].ttftMs).toEqual([900])
+    expect(range.hourly[10].ttftMs).toEqual([1200, 3400])
+    expect(buildBreakdownRows(dashboard, products, end, end, 'agent')).toMatchObject([
+      { ttftSamples: 3, ttftAvgMs: 5500 / 3 },
+    ])
+    expect(buildBreakdownRows(dashboard, products, end, end, 'model')).toMatchObject([
+      { sub: 'openai · Codex', ttftSamples: 2, ttftAvgMs: 2300 },
+      { sub: 'relay · Codex', ttftSamples: 1, ttftAvgMs: 900 },
+    ])
+    const withoutCodex = new Set<UsageProduct>(['pi'])
+    const filtered = buildFilteredDays(dashboard, withoutCodex)
+    expect(filtered[end].p50).toBeNull()
+    expect(
+      aggregateDashboardRange(dashboard, filtered, withoutCodex, end, end).ttftAvgMs,
+    ).toBeNull()
+    expect(buildBreakdownRows(dashboard, withoutCodex, end, end, 'model')).toEqual([])
+
+    const noAgents = new Set<UsageProduct>()
+    const emptyDays = buildFilteredDays(dashboard, noAgents)
+    expect(aggregateDashboardRange(dashboard, emptyDays, noAgents, end, end)).toMatchObject({
+      total: 0,
+      turns: 0,
+      ttftSamples: 0,
+    })
+    expect(buildBreakdownRows(dashboard, noAgents, end, end, 'agent')).toEqual([])
+  })
+
+  it('recovers a Codex counter reset only when the last request corroborates it', async () => {
+    const usage = (input: number, output: number) => ({
+      input_tokens: input,
+      output_tokens: output,
+      cached_input_tokens: 0,
+      reasoning_output_tokens: 0,
+    })
+    const snapshot = (total: ReturnType<typeof usage>, last = total) => ({
+      type: 'event_msg',
+      timestamp,
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: total, last_token_usage: last },
+      },
+    })
+    const context = (turn_id: string) => ({
+      type: 'turn_context',
+      payload: { turn_id, model: 'model-a' },
+    })
+    await jsonl(join(root, 'one.jsonl'), [
+      context('first'),
+      snapshot(usage(100, 10)),
+      context('second'),
+      snapshot(usage(40, 4)),
+      snapshot(usage(60, 6), usage(20, 2)),
+      context('third'),
+      snapshot(usage(30, 3), usage(10, 1)),
+    ])
+    const scan = await cachedScan('codex', [root])
+    expect(scan.records.map(({ tokens }) => tokens.total)).toEqual([110, 44, 22])
+    expect(scan.skippedRecords).toBe(1)
+
+    // 同一回合内重置且快照与重置前一致时，既保留两次真实增量，又与归档副本去重
+    const sameTurnRows = [
+      { type: 'session_meta', payload: { id: 'same-turn-reset', model_provider: 'openai' } },
+      context('same'),
+      snapshot(usage(10, 0)),
+      snapshot(usage(30, 0), usage(20, 0)),
+      snapshot(usage(10, 0)),
+    ]
+    const activeDir = join(root, 'same-turn-sessions')
+    const archiveDir = join(root, 'same-turn-archived')
+    await jsonl(join(activeDir, 'same.jsonl'), sameTurnRows)
+    await mkdir(archiveDir, { recursive: true })
+    await writeFile(
+      join(archiveDir, 'same.jsonl.zst'),
+      zstdCompressSync(Buffer.from(sameTurnRows.map((row) => JSON.stringify(row)).join('\n'))),
+    )
+    const sameTurnScan = await cachedScan('codex', [activeDir, archiveDir])
+    expect(sameTurnScan.records.map(({ tokens }) => tokens.input)).toEqual([10, 20, 10])
+    expect(aggregateUsage(sameTurnScan, 'today', [price], now).total.input).toBe(40)
+    expect(sameTurnScan.skippedRecords).toBe(0)
   })
 
   it('keeps the final Claude message usage and counts cache as input once', async () => {
@@ -204,12 +328,8 @@ describe('local usage analytics', () => {
       row('a', 0.001),
       row('b', 0),
     ])
-    const result = aggregateUsage(
-      await cachedScan('pi', [join(root, 'sessions')]),
-      'today',
-      [price],
-      now,
-    )
+    const scan = await cachedScan('pi', [join(root, 'sessions')])
+    const result = aggregateUsage(scan, 'today', [price], now)
     expect(result.total).toEqual({
       input: 70,
       output: 10,
@@ -221,15 +341,202 @@ describe('local usage analytics', () => {
     expect(result.estimatedCost).toBeCloseTo(
       0.001 + (10 * 2 + 5 * 10 + 20 * 0.2 + 5 * 2.5) / 1_000_000,
     )
+
+    // 精确 provider 价格优先，不受价格表顺序影响，无精确项时才通过 openai-codex → openai 回退
+    const openaiPrice: ModelPrice = {
+      provider: 'openai',
+      model: 'model-a',
+      input: 2,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    }
+    const codexPrice: ModelPrice = {
+      provider: 'openai-codex',
+      model: 'model-a',
+      input: 10,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    }
+    const makeScan = (provider: string) => ({
+      records: [
+        {
+          timestamp: new Date(timestamp).getTime(),
+          session: 's1',
+          turn: 't1',
+          tokens: {
+            input: 1_000_000,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            reasoning: 0,
+            total: 1_000_000,
+          },
+          turns: 1,
+          parts: [
+            {
+              provider,
+              model: 'model-a',
+              tokens: {
+                input: 1_000_000,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0,
+                total: 1_000_000,
+              },
+              cost: null,
+              turns: 1,
+            },
+          ],
+        },
+      ],
+      ttftSamples: [],
+      skippedFiles: 0,
+      skippedRecords: 0,
+    })
+    const openaiScan = makeScan('openai')
+    const codexScan = makeScan('openai-codex')
+    for (const ordered of [
+      [openaiPrice, codexPrice],
+      [codexPrice, openaiPrice],
+    ]) {
+      expect(aggregateUsage(openaiScan, 'today', ordered, now).estimatedCost).toBeCloseTo(2)
+      expect(aggregateUsage(codexScan, 'today', ordered, now).estimatedCost).toBeCloseTo(10)
+      const dashOpenai = aggregateDashboard([{ product: 'codex', scan: openaiScan }], ordered, now)
+      const dashCodex = aggregateDashboard([{ product: 'pi', scan: codexScan }], ordered, now)
+      expect(dashOpenai.days.at(-1)?.products[0].estimatedCost).toBeCloseTo(2)
+      expect(dashCodex.days.at(-1)?.products[0].estimatedCost).toBeCloseTo(10)
+    }
+    expect(aggregateUsage(codexScan, 'today', [openaiPrice], now).estimatedCost).toBeCloseTo(2)
+    expect(aggregateUsage(openaiScan, 'today', [codexPrice], now).estimatedCost).toBeNull()
     expect(result.unpricedRecords).toBe(0)
-    const unpriced = aggregateUsage(
-      await scanSessions('pi', [join(root, 'sessions')]),
-      'today',
-      [],
-      now,
-    )
+    const unpriced = aggregateUsage(scan, 'today', [], now)
     expect(unpriced.estimatedCost).toBe(0.001)
     expect(unpriced.unpricedRecords).toBe(1)
+
+    const scans = [{ product: 'pi' as const, scan }]
+    expect(aggregateDashboard(scans, [price], now).days.at(-1)?.products[0]).toMatchObject({
+      estimatedCost: result.estimatedCost,
+      unpricedRecords: 0,
+    })
+    expect(aggregateDashboard(scans, [], now).days.at(-1)?.products[0]).toMatchObject({
+      estimatedCost: 0.001,
+      unpricedRecords: 1,
+    })
+  })
+
+  it('matches analysis for cross-day turns, missing fields, and same-name models', () => {
+    const record = (
+      day: number,
+      hour: number,
+      turns: number,
+      cacheRead: number | null,
+      provider = 'openai',
+      turn = 'shared',
+    ): UsageRecord => {
+      const tokens = {
+        input: 100,
+        output: 20,
+        total: 120,
+        cacheRead,
+        cacheWrite: 0,
+        reasoning: cacheRead === null ? null : 5,
+      }
+      return {
+        timestamp: new Date(2025, 0, day, hour).getTime(),
+        session: 'session',
+        turn,
+        tokens,
+        turns,
+        parts: [{ provider, model: 'model-a', tokens, cost: null, turns }],
+      }
+    }
+    const scan = {
+      records: [
+        record(10, 1, 3, null),
+        record(9, 23, 1, 40),
+        record(10, 0, 2, 50),
+        record(10, 1, 1, 10, 'other', 'unique'),
+      ],
+      ttftSamples: [],
+      skippedFiles: 0,
+      skippedRecords: 0,
+    }
+    const analysis = aggregateUsage(scan, '7d', [price], now)
+    const dashboard = aggregateDashboard([{ product: 'codex', scan }], [price], now)
+    const products = new Set<UsageProduct>(['codex'])
+    const days = buildFilteredDays(dashboard, products)
+    const end = days.length - 1
+    const week = aggregateDashboardRange(dashboard, days, products, end - 6, end)
+    const today = aggregateDashboardRange(dashboard, days, products, end, end)
+
+    expect(week).toMatchObject({
+      total: analysis.total.total,
+      cacheRead: null,
+      reasoning: null,
+      turns: analysis.turnCount,
+      unpricedRecords: analysis.unpricedRecords,
+    })
+    expect(week.estimatedCost).toBeCloseTo(analysis.estimatedCost!)
+    expect(week.daily.slice(-2).map(({ turns }) => turns)).toEqual([1, 3])
+    expect(today.turns).toBe(4)
+    expect(today.hourly.slice(0, 2).map(({ turns }) => turns)).toEqual([2, 2])
+    expect(today.hourly[1].cacheRead).toBeNull()
+    expect(buildBreakdownRows(dashboard, products, end - 6, end, 'agent')).toMatchObject([
+      {
+        turns: 4,
+        cacheRead: null,
+        reasoning: null,
+        ttftAvgMs: null,
+        estimatedCost: week.estimatedCost,
+        unpricedRecords: 2,
+      },
+    ])
+    expect(buildBreakdownRows(dashboard, products, end - 6, end, 'model')).toMatchObject([
+      {
+        sub: 'openai · Codex',
+        turns: 3,
+        cacheRead: null,
+        reasoning: null,
+        estimatedCost: week.estimatedCost,
+        unpricedRecords: 1,
+      },
+      {
+        sub: 'other · Codex',
+        turns: 1,
+        cacheRead: 10,
+        reasoning: 5,
+        estimatedCost: null,
+        unpricedRecords: 1,
+      },
+    ])
+    expect(buildBreakdownRows(dashboard, products, end, end, 'model')[0]).toMatchObject({
+      estimatedCost: today.estimatedCost,
+      unpricedRecords: 1,
+    })
+    expect(dashboard.days[end].products[0].sharedTurns).toHaveLength(1)
+  })
+
+  it('keeps custom dashboard dates fixed when the rolling window advances overnight', () => {
+    const before = aggregateDashboard([], [], new Date(2026, 10, 24)).days
+    const after = aggregateDashboard([], [], new Date(2026, 10, 25)).days
+    const startDate = '2026-11-20'
+    const endDate = '2026-11-22'
+    const bounds = resolveCustomBounds(before, startDate, endDate)!
+    const refreshed = resolveCustomBounds(after, startDate, endDate)!
+    expect(refreshed).toEqual({ startIdx: bounds.startIdx - 1, endIdx: bounds.endIdx - 1 })
+    expect(after[refreshed.startIdx].date).toBe(startDate)
+    expect(after[refreshed.endIdx].date).toBe(endDate)
+    expect(after[resolvePresetBounds('1d', after).endIdx].date).toBe('2026-11-25')
+
+    const oldestDate = before[0].date
+    expect(resolveCustomBounds(after, oldestDate, oldestDate)).toBeNull()
+    expect(resolveCustomBounds(after, oldestDate, after[1].date)).toEqual({
+      startIdx: 0,
+      endIdx: 1,
+    })
   })
 
   it('attributes native Pi compactions without changing recorded tokens or cost', async () => {
@@ -723,6 +1030,7 @@ describe('session parsing cache', () => {
     })
     expect(await scanSessions('pi', roots, cache)).toEqual({
       records: [],
+      ttftSamples: [],
       skippedFiles: 1,
       skippedRecords: 0,
     })
@@ -774,7 +1082,7 @@ describe('clearing analytics cache', () => {
     vi.spyOn(prices, 'list').mockResolvedValue([])
     const service = new UsageAnalyticsService(prices, directory)
     const empty = aggregateUsage(
-      { records: [], skippedFiles: 0, skippedRecords: 0 },
+      { records: [], ttftSamples: [], skippedFiles: 0, skippedRecords: 0 },
       'all',
       [],
       now,
@@ -824,6 +1132,14 @@ describe('clearing analytics cache', () => {
 })
 
 describe('model pricing', () => {
+  it('rejects the old pricing format at model-pricing.json without rewriting it', async () => {
+    const file = join(root, 'model-pricing.json')
+    const original = JSON.stringify({ version: 1, prices: [price] })
+    await writeFile(file, original)
+    await expect(new ModelPrices(file).list()).rejects.toThrow('原文件已保留')
+    expect(await readFile(file, 'utf8')).toBe(original)
+  })
+
   it('saves atomically, rejects accidental replacement and does not overwrite imported prices', async () => {
     const store = new ModelPrices(join(root, 'prices.json'))
     await store.save(price, false)
@@ -848,29 +1164,84 @@ describe('model pricing', () => {
     expect(await readFile(path, 'utf8')).toBe('{broken')
   })
 
-  it('imports missing model prices as unknown rather than free', async () => {
+  it('imports OpenRouter prices per million tokens and preserves missing rates and model efforts', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            openai: {
-              models: { 'model-a': { cost: { input: 2, output: 10, cache_read: 0.2 } } },
+        Response.json({
+          data: [
+            {
+              id: 'google/gemini-4-neon',
+              pricing: {
+                prompt: '0.000003',
+                completion: '1.5e-5',
+                input_cache_read: '0.00000015',
+                input_cache_write: '0.0000000833333333333333',
+              },
+              reasoning: { supported_efforts: ['xhigh', 'high', 'medium', 'low'] },
             },
-          }),
-        ),
+            {
+              id: 'openai/model-a',
+              pricing: { prompt: '0', completion: '0.00001', input_cache_read: '-1' },
+            },
+            { id: 'openrouter/auto', pricing: { prompt: '-1', completion: '-1' } },
+          ],
+        }),
       ),
     )
-    expect(await fetchModelPrices()).toEqual([
+    const store = new ModelPrices(join(root, 'prices.json'))
+    expect(await store.import(await fetchModelPrices())).toBe(2)
+    expect(await store.list()).toEqual([
+      {
+        provider: 'google',
+        model: 'gemini-4-neon',
+        input: 3,
+        output: 15,
+        cacheRead: 0.15,
+        cacheWrite: 0.0833333333333333,
+        reasoningEfforts: ['xhigh', 'high', 'medium', 'low'],
+      },
       {
         provider: 'openai',
         model: 'model-a',
-        input: 2,
+        input: 0,
         output: 10,
-        cacheRead: 0.2,
+        cacheRead: null,
         cacheWrite: null,
       },
     ])
-    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      'https://openrouter.ai/api/v1/models',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+  })
+
+  it('prices supported Antigravity reasoning suffixes without overriding exact prices', async () => {
+    const roots = sessionRoots('agy', root)
+    const model = 'gemini-4-neon'
+    const models = [model, `${model}-high`, `${model}-low`, `${model}-medium`, `${model}-unknown`]
+    await jsonl(
+      join(roots[0], 'run', '.system_generated', 'logs', 'transcript.jsonl'),
+      models.map((id, step) => ({
+        type: 'PLANNER_RESPONSE',
+        created_at: timestamp,
+        step_index: step,
+        model: id,
+        input_tokens: 1_000_000,
+        cache_read_tokens: 0,
+        output_tokens: 0,
+      })),
+    )
+    const scan = await scanSessions('agy', roots)
+    const prices: ModelPrice[] = [
+      { ...price, provider: 'google', model, reasoningEfforts: ['high', 'low'] },
+      { ...price, provider: 'google', model: `${model}-high`, input: 3 },
+    ]
+    const result = aggregateUsage(scan, 'all', prices, now)
+    const costs = new Map(result.models.map((item) => [item.model, item.estimatedCost]))
+    expect(models.map((id) => costs.get(id))).toEqual([2, 3, 2, null, null])
+    expect(
+      aggregateDashboard([{ product: 'agy', scan }], prices, now).days.at(-1)?.products[0],
+    ).toMatchObject({ estimatedCost: 7, unpricedRecords: 2 })
   })
 })

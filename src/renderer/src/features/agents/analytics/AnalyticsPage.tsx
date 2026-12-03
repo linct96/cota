@@ -12,6 +12,7 @@ import type { ChartConfig } from '@/components/ui/chart'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { PricingDialog } from './PricingDialog'
+import { formatCost } from './pricing-values'
 
 const ranges: { value: UsageRange; label: string }[] = [
   { value: 'today', label: '当天' },
@@ -21,17 +22,9 @@ const ranges: { value: UsageRange; label: string }[] = [
 ]
 const number = new Intl.NumberFormat('zh-CN')
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
-const currency = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 4,
-  maximumFractionDigits: 4,
-})
 const chartConfig = { total: { label: 'Token', color: 'var(--foreground)' } } satisfies ChartConfig
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : '无法读取统计数据。'
-const formatCost = (cost: number | null, missing: number) =>
-  cost === null ? '—' : `${missing ? '≥ ' : ''}${currency.format(cost)}`
 
 export function AnalyticsPage() {
   const product = useAgents((state) => state.activeProduct)
@@ -184,24 +177,8 @@ function AnalyticsContent({ analytics, range }: { analytics: UsageAnalytics; ran
     total.cacheRead === null || !total.input
       ? '—'
       : `${((total.cacheRead / total.input) * 100).toFixed(1)}%`
-  const warning = analytics.skippedFiles + analytics.skippedRecords
   return (
     <div className="analytics-content flex flex-col gap-7">
-      {warning > 0 && (
-        <Alert className="analytics-partial">
-          <AlertDescription className="analytics-partial-message">
-            部分记录未统计：
-            {analytics.skippedFiles > 0
-              ? `${number.format(analytics.skippedFiles)} 个文件或目录无法读取`
-              : ''}
-            {analytics.skippedFiles > 0 && analytics.skippedRecords > 0 ? '，' : ''}
-            {analytics.skippedRecords > 0
-              ? `${number.format(analytics.skippedRecords)} 条记录无法解析`
-              : ''}
-            。
-          </AlertDescription>
-        </Alert>
-      )}
       <section
         className="analytics-overview grid gap-3 sm:grid-cols-2 min-[60rem]:grid-cols-4"
         aria-label="用量概览"

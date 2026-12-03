@@ -59,7 +59,7 @@ export function PrimaryNavigation({
                 aria-current={agentsOpen ? 'page' : undefined}
                 className="nav-agents-button"
                 data-active={agentsOpen}
-                onClick={() => void router.navigate({ to: '/agents/accounts' })}
+                onClick={() => void router.navigate({ to: '/agents' })}
               />
             }
           >

@@ -3,9 +3,16 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { usageProductSchema, usageRangeSchema } from '../../shared/usage-analytics'
-import type { UsageAnalytics, UsageProduct, UsageRange } from '../../shared/usage-analytics'
+import type {
+  UsageAnalytics,
+  UsageDashboard,
+  UsageProduct,
+  UsageRange,
+} from '../../shared/usage-analytics'
 import type { Result } from '../../shared/contracts'
 import type { ModelPrices } from './pricing'
+
+const ALL_USAGE_PRODUCTS: UsageProduct[] = ['agy', 'claude', 'codex', 'grok', 'pi']
 
 export function sessionRoots(product: UsageProduct, home = homedir(), env = process.env): string[] {
   const directory = (value: string | undefined, fallback: string) => {
@@ -16,7 +23,10 @@ export function sessionRoots(product: UsageProduct, home = homedir(), env = proc
   }
   switch (product) {
     case 'agy':
-      return [join(home, '.gemini', 'antigravity-cli', 'brain')]
+      return [
+        join(home, '.gemini', 'antigravity-cli', 'brain'),
+        join(home, '.gemini', 'antigravity', 'brain'),
+      ]
     case 'codex': {
       const root = directory(env.CODEX_HOME, join(home, '.codex'))
       return [join(root, 'sessions'), join(root, 'archived_sessions')]
@@ -32,8 +42,10 @@ export function sessionRoots(product: UsageProduct, home = homedir(), env = proc
 
 export class UsageAnalyticsService {
   private generation = 0
+  private dashboardGeneration = 0
   private cancel?: () => void
-  private queries = new Set<Promise<UsageAnalytics>>()
+  private cancelDashboard?: () => void
+  private queries = new Set<Promise<unknown>>()
   private clearing?: Promise<void>
   private disposed = false
 
@@ -48,6 +60,18 @@ export class UsageAnalyticsService {
     while (this.clearing) await this.clearing.catch(() => {})
     if (this.disposed) throw new Error('统计已取消。')
     const query = this.runQuery(product, range)
+    this.queries.add(query)
+    try {
+      return await query
+    } finally {
+      this.queries.delete(query)
+    }
+  }
+
+  async queryDashboard(): Promise<UsageDashboard> {
+    while (this.clearing) await this.clearing.catch(() => {})
+    if (this.disposed) throw new Error('统计已取消。')
+    const query = this.runDashboardQuery()
     this.queries.add(query)
     try {
       return await query
@@ -76,22 +100,60 @@ export class UsageAnalyticsService {
     this.cancel?.()
     const prices = await this.prices.list()
     if (generation !== this.generation) throw new Error('统计已取消。')
+    return this.spawnWorker<UsageAnalytics>(
+      {
+        product,
+        range,
+        roots: sessionRoots(product),
+        prices,
+        cachePath: join(this.cacheDirectory, `${product}.json`),
+      },
+      (cancel) => {
+        this.cancel = cancel
+      },
+      (cancel) => {
+        if (this.cancel === cancel) this.cancel = undefined
+      },
+    )
+  }
+
+  private async runDashboardQuery(): Promise<UsageDashboard> {
+    const generation = ++this.dashboardGeneration
+    this.cancelDashboard?.()
+    const prices = await this.prices.list()
+    if (generation !== this.dashboardGeneration) throw new Error('统计已取消。')
+    return this.spawnWorker<UsageDashboard>(
+      {
+        kind: 'dashboard',
+        prices,
+        sources: ALL_USAGE_PRODUCTS.map((product) => ({
+          product,
+          roots: sessionRoots(product),
+          cachePath: join(this.cacheDirectory, `${product}.json`),
+        })),
+      },
+      (cancel) => {
+        this.cancelDashboard = cancel
+      },
+      (cancel) => {
+        if (this.cancelDashboard === cancel) this.cancelDashboard = undefined
+      },
+    )
+  }
+
+  private spawnWorker<T extends UsageAnalytics | UsageDashboard>(
+    workerData: unknown,
+    setCancel: (cancel: () => void) => void,
+    clearCancel: (cancel: () => void) => void,
+  ): Promise<T> {
     return new Promise((resolveQuery, reject) => {
       const directory = __dirname.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked')
-      const worker = new Worker(join(directory, 'analytics-worker.js'), {
-        workerData: {
-          product,
-          range,
-          roots: sessionRoots(product),
-          prices,
-          cachePath: join(this.cacheDirectory, `${product}.json`),
-        },
-      })
+      const worker = new Worker(join(directory, 'analytics-worker.js'), { workerData })
       let finished = false
-      const finish = (error?: Error, value?: UsageAnalytics) => {
+      const finish = (error?: Error, value?: T) => {
         if (finished) return
         finished = true
-        if (this.cancel === cancel) this.cancel = undefined
+        clearCancel(cancel)
         worker.removeAllListeners()
         // Cache clearing must wait for cancelled workers to stop writing too.
         void worker.terminate().then(
@@ -103,10 +165,15 @@ export class UsageAnalyticsService {
         )
       }
       const cancel = () => finish(new Error('统计已取消。'))
-      this.cancel = cancel
-      worker.once('message', (result: Result<UsageAnalytics>) => {
-        if (result.ok) finish(undefined, result.value)
-        else finish(new Error(result.error))
+      setCancel(cancel)
+      worker.once('message', (result: Result<T>) => {
+        if (result.ok) {
+          const { skippedFiles, skippedRecords } = result.value
+          if (skippedFiles || skippedRecords) {
+            console.warn('[usage-analytics] 部分记录未统计', { skippedFiles, skippedRecords })
+          }
+          finish(undefined, result.value)
+        } else finish(new Error(result.error))
       })
       worker.once('error', (error) =>
         finish(error instanceof Error ? error : new Error('统计任务失败，请重试。')),
@@ -118,6 +185,8 @@ export class UsageAnalyticsService {
   dispose(): void {
     this.disposed = true
     this.generation++
+    this.dashboardGeneration++
     this.cancel?.()
+    this.cancelDashboard?.()
   }
 }

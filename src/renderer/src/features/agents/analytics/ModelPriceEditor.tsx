@@ -64,6 +64,7 @@ export function ModelPriceEditor({
           output: decimal(submitted.output),
           cacheRead: decimal(submitted.cacheRead),
           cacheWrite: decimal(submitted.cacheWrite),
+          reasoningEfforts: price?.reasoningEfforts,
         })
       } catch (caught) {
         setError(errorMessage(caught))

@@ -264,7 +264,7 @@ export function PricingDialog({
                 variant="outline"
                 type="button"
                 disabled={busy || loading}
-                title="从 models.dev 导入"
+                title="从 OpenRouter 导入"
                 onClick={() => void fetchCatalog()}
               >
                 <Download

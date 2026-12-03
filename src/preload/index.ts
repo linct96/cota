@@ -118,6 +118,7 @@ const api: DesktopAPI = {
   usageAnalytics: {
     clearCache: () => ipcRenderer.invoke('analytics:cache-clear'),
     query: (product, range) => ipcRenderer.invoke('analytics:query', product, range),
+    queryDashboard: () => ipcRenderer.invoke('analytics:dashboard'),
     listPrices: () => ipcRenderer.invoke('analytics:prices-list'),
     savePrice: (price, replace) => ipcRenderer.invoke('analytics:prices-save', price, replace),
     deletePrice: (key) => ipcRenderer.invoke('analytics:prices-delete', key),
@@ -286,7 +287,6 @@ const api: DesktopAPI = {
   },
   createTerminal: (options) => ipcRenderer.invoke('terminal:create', options),
   attachTerminal: (options) => ipcRenderer.invoke('terminal:attach', options),
-  detachTerminal: (id, attachmentId) => ipcRenderer.invoke('terminal:detach', id, attachmentId),
   terminalHostState: () => ipcRenderer.invoke('terminal:host-state'),
   retryTerminalHost: () => ipcRenderer.invoke('terminal:host-retry'),
   onTerminalHost: (listener) => {
@@ -295,6 +295,7 @@ const api: DesktopAPI = {
     ipcRenderer.on(channel, wrapped)
     return () => ipcRenderer.removeListener(channel, wrapped)
   },
+  detachTerminal: (id, attachmentId) => ipcRenderer.invoke('terminal:detach', id, attachmentId),
   writeTerminal: (id, data, encoding = 'utf8') =>
     ipcRenderer.invoke('terminal:write', id, data, encoding),
   resizeTerminal: (id, cols, rows) => ipcRenderer.invoke('terminal:resize', id, cols, rows),

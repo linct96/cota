@@ -1,7 +1,15 @@
+import { createModelPriceLookup } from '../../shared/usage-analytics'
 import type {
+  DashboardDay,
+  DashboardHourSlice,
+  DashboardModelSlice,
+  DashboardProductDay,
+  DashboardTurnSummary,
   ModelPrice,
   ModelUsage,
   UsageAnalytics,
+  UsageDashboard,
+  UsageProduct,
   UsageRange,
   UsageTokens,
 } from '../../shared/usage-analytics'
@@ -32,10 +40,13 @@ function addTokens(total: UsageTokens, next: UsageTokens): void {
     total[field] = total[field] === null || next[field] === null ? null : total[field] + next[field]
 }
 
-export function estimateCost(part: UsagePart, prices: Map<string, ModelPrice>): number | null {
+function estimateCost(
+  part: UsagePart,
+  lookup: ReturnType<typeof createModelPriceLookup>,
+): number | null {
   if (part.cost !== null) return part.cost
   if (!part.provider || !part.model) return null
-  const price = prices.get(priceKey(part.provider, part.model))
+  const price = lookup(part)
   if (!price) return null
   const { input, output, cacheRead, cacheWrite } = part.tokens
   if (input && (cacheRead === null || cacheWrite === null)) return null
@@ -74,6 +85,7 @@ const accumulator = (): Accumulator => ({
 const addTurn = (turns: Map<string, number>, record: UsageRecord, count: number) => {
   const key = JSON.stringify([record.session, record.turn])
   turns.set(key, Math.max(turns.get(key) ?? 0, count))
+  return key
 }
 const turnCount = (turns: Map<string, number>) =>
   [...turns.values()].reduce((sum, value) => sum + value, 0)
@@ -90,7 +102,7 @@ export function aggregateUsage(
   const start = new Date(today)
   if (range === '7d') start.setDate(start.getDate() - 6)
   if (range === '30d') start.setDate(start.getDate() - 29)
-  const lookup = new Map(prices.map((price) => [priceKey(price.provider, price.model), price]))
+  const lookup = createModelPriceLookup(prices)
   const total = accumulator()
   const models = new Map<string, { provider: string; model: string; value: Accumulator }>()
   const trend = new Map<string, number>()
@@ -183,5 +195,207 @@ export function aggregateUsage(
     trend: buckets,
     skippedFiles: scan.skippedFiles,
     skippedRecords: scan.skippedRecords,
+  }
+}
+
+const dashboardAccumulator = () => ({
+  tokens: emptyTokens(),
+  turns: new Map<string, number>(),
+  ttftMs: [] as number[],
+})
+type DashboardAccumulator = ReturnType<typeof dashboardAccumulator>
+type DashboardCosts = Pick<DashboardModelSlice, 'estimatedCost' | 'unpricedRecords'>
+
+function addDashboardCost(target: DashboardCosts, cost: number | null, totalTokens: number) {
+  if (cost !== null) target.estimatedCost = (target.estimatedCost ?? 0) + cost
+  else if (totalTokens) target.unpricedRecords++
+}
+
+function summarizeTurns(
+  turns: Map<string, number>,
+  sharedIds: Map<string, number>,
+): DashboardTurnSummary {
+  let total = 0
+  const sharedTurns: DashboardTurnSummary['sharedTurns'] = []
+  for (const [key, count] of turns) {
+    total += count
+    const id = sharedIds.get(key)
+    if (id !== undefined && count > 0) sharedTurns.push([id, count])
+  }
+  return { turns: total, sharedTurns }
+}
+
+function dashboardTokens({ input, output, total, cacheRead, reasoning }: UsageTokens) {
+  return { input, output, total, cacheRead, reasoning }
+}
+
+export function aggregateDashboard(
+  scans: { product: UsageProduct; scan: SessionScan }[],
+  prices: ModelPrice[],
+  now = new Date(),
+): UsageDashboard {
+  const lookup = createModelPriceLookup(prices)
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const tomorrow = new Date(today)
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  const start = new Date(today)
+  start.setDate(start.getDate() - 363)
+
+  type ModelBucket = DashboardCosts & {
+    provider: string
+    model: string
+    totals: DashboardAccumulator
+  }
+  type DayProductBucket = DashboardCosts & {
+    totals: DashboardAccumulator
+    hourly: (DashboardAccumulator | undefined)[]
+    models: Map<string, ModelBucket>
+  }
+
+  const byDate = new Map<string, Map<UsageProduct, DayProductBucket>>()
+  const sharedTurnIds = new Map<UsageProduct, Map<string, number>>()
+  let nextTurnId = 0
+  let skippedFiles = 0
+  let skippedRecords = 0
+
+  const dayBucket = (key: string, product: UsageProduct) => {
+    let dayProducts = byDate.get(key)
+    if (!dayProducts) {
+      dayProducts = new Map()
+      byDate.set(key, dayProducts)
+    }
+    let bucket = dayProducts.get(product)
+    if (!bucket) {
+      bucket = {
+        totals: dashboardAccumulator(),
+        estimatedCost: null,
+        unpricedRecords: 0,
+        hourly: Array.from({ length: 24 }, () => undefined),
+        models: new Map(),
+      }
+      dayProducts.set(product, bucket)
+    }
+    return bucket
+  }
+
+  const modelBucket = (bucket: DayProductBucket, rawProvider: string, rawModel: string) => {
+    const provider = providerKey(rawProvider)
+    const model = rawModel || '未知模型'
+    const key = priceKey(provider, model)
+    let entry = bucket.models.get(key)
+    if (!entry) {
+      entry = {
+        provider,
+        model,
+        totals: dashboardAccumulator(),
+        estimatedCost: null,
+        unpricedRecords: 0,
+      }
+      bucket.models.set(key, entry)
+    }
+    return entry
+  }
+
+  for (const { product, scan } of scans) {
+    skippedFiles += scan.skippedFiles
+    skippedRecords += scan.skippedRecords
+    const firstTurnDay = new Map<string, string>()
+    const sharedIds = new Map<string, number>()
+    sharedTurnIds.set(product, sharedIds)
+    for (const record of scan.records) {
+      const date = new Date(record.timestamp)
+      if (date < start || date >= tomorrow) continue
+      const key = dayKey(date)
+      const bucket = dayBucket(key, product)
+      addTokens(bucket.totals.tokens, record.tokens)
+      const turnKey = addTurn(bucket.totals.turns, record, record.turns)
+      const firstDay = firstTurnDay.get(turnKey)
+      if (firstDay === undefined) firstTurnDay.set(turnKey, key)
+      else if (firstDay !== key && !sharedIds.has(turnKey)) sharedIds.set(turnKey, nextTurnId++)
+      const hour = date.getHours()
+      const hourBucket = (bucket.hourly[hour] ??= dashboardAccumulator())
+      addTokens(hourBucket.tokens, record.tokens)
+      addTurn(hourBucket.turns, record, record.turns)
+
+      for (const part of record.parts) {
+        const cost = estimateCost(part, lookup)
+        const model = modelBucket(bucket, part.provider, part.model)
+        addDashboardCost(bucket, cost, part.tokens.total)
+        addDashboardCost(model, cost, part.tokens.total)
+        addTokens(model.totals.tokens, part.tokens)
+        addTurn(model.totals.turns, record, part.turns)
+      }
+    }
+    for (const sample of scan.ttftSamples) {
+      const date = new Date(sample.timestamp)
+      if (date < start || date >= tomorrow) continue
+      const bucket = dayBucket(dayKey(date), product)
+      const hourBucket = (bucket.hourly[date.getHours()] ??= dashboardAccumulator())
+      bucket.totals.ttftMs.push(sample.ms)
+      hourBucket.ttftMs.push(sample.ms)
+      modelBucket(bucket, sample.provider, sample.model).totals.ttftMs.push(sample.ms)
+    }
+  }
+
+  const days: DashboardDay[] = []
+  for (const cursor = new Date(start); cursor <= today; cursor.setDate(cursor.getDate() + 1)) {
+    const key = dayKey(cursor)
+    const dayProducts = byDate.get(key)
+    const products: DashboardProductDay[] = []
+    if (dayProducts) {
+      for (const [product, bucket] of dayProducts) {
+        const sharedIds = sharedTurnIds.get(product)!
+        const models: DashboardModelSlice[] = [...bucket.models.values()]
+          .map(({ provider, model, totals, estimatedCost, unpricedRecords }) => ({
+            provider,
+            model,
+            estimatedCost,
+            unpricedRecords,
+            ...dashboardTokens(totals.tokens),
+            ...summarizeTurns(totals.turns, sharedIds),
+            ttftMs: totals.ttftMs,
+          }))
+          .sort((a, b) => b.total - a.total || a.model.localeCompare(b.model))
+        const hourly: DashboardHourSlice[] = []
+        // Count a turn in its first hour; later hours only receive increases to its count.
+        const counted = new Map<string, number>()
+        for (let hour = 0; hour < 24; hour++) {
+          const hourBucket = bucket.hourly[hour]
+          if (!hourBucket) continue
+          let turns = 0
+          for (const [turnKey, count] of hourBucket.turns) {
+            const seen = counted.get(turnKey) ?? 0
+            if (count <= seen) continue
+            counted.set(turnKey, count)
+            turns += count - seen
+          }
+          hourly.push({
+            hour,
+            ...dashboardTokens(hourBucket.tokens),
+            turns,
+            ttftMs: hourBucket.ttftMs,
+          })
+        }
+        products.push({
+          product,
+          ...dashboardTokens(bucket.totals.tokens),
+          ...summarizeTurns(bucket.totals.turns, sharedIds),
+          estimatedCost: bucket.estimatedCost,
+          unpricedRecords: bucket.unpricedRecords,
+          hourly,
+          models,
+          ttftMs: bucket.totals.ttftMs,
+        })
+      }
+    }
+    days.push({ date: key, products })
+  }
+
+  return {
+    startDate: dayKey(start),
+    endDate: dayKey(today),
+    days,
+    skippedFiles,
+    skippedRecords,
   }
 }

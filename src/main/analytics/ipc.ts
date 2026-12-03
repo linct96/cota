@@ -10,6 +10,7 @@ export function registerAnalyticsIPC(
   const prices = new ModelPrices(pricingPath)
   const analytics = new UsageAnalyticsService(prices, cacheDirectory)
   handle('analytics:query', (product: unknown, range: unknown) => analytics.query(product, range))
+  handle('analytics:dashboard', () => analytics.queryDashboard())
   handle('analytics:cache-clear', () => analytics.clearCache())
   handle('analytics:prices-list', () => prices.list())
   handle('analytics:prices-save', (value: unknown, replace: unknown) => prices.save(value, replace))

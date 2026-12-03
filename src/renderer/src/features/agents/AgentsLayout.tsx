@@ -1,6 +1,6 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { Antigravity, ClaudeCode, Grok, OpenAI, Pi } from '@lobehub/icons'
-import { ChartNoAxesCombined, Check, ChevronDown, UsersRound } from 'lucide-react'
+import { ChartNoAxesCombined, Check, ChevronDown, LayoutDashboard, UsersRound } from 'lucide-react'
 import { ACCOUNT_PRODUCTS } from '../../../../shared/accounts'
 import type { UsageProduct } from '../../../../shared/usage-analytics'
 import { Button } from '@/components/ui/button'
@@ -125,6 +125,22 @@ export function AgentsLayout() {
               <SidebarGroup className="agents-nav-group shrink-0">
                 <SidebarGroupContent className="agents-nav-group-content">
                   <SidebarMenu className="agents-nav-items">
+                    <SidebarMenuItem className="agents-nav-item">
+                      <SidebarMenuButton
+                        className="agents-dashboard-link"
+                        isActive={pathname === '/agents/dashboard'}
+                        render={
+                          <Link
+                            to="/agents/dashboard"
+                            aria-current={pathname === '/agents/dashboard' ? 'page' : undefined}
+                            className="agents-dashboard-route"
+                          />
+                        }
+                      >
+                        <LayoutDashboard className="agents-dashboard-icon" aria-hidden="true" />
+                        <span className="agents-dashboard-label">仪表盘</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
                     {activeProduct !== 'agy' && (
                       <SidebarMenuItem className="agents-nav-item">
                         <SidebarMenuButton

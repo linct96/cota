@@ -43,7 +43,7 @@ const agentsRoute = createRoute({
   path: '/agents',
   component: lazyRouteComponent(() => import('@/features/agents/AgentsLayout'), 'AgentsLayout'),
   beforeLoad: ({ location }) => {
-    if (location.pathname === '/agents') throw redirect({ to: '/agents/accounts' })
+    if (location.pathname === '/agents') throw redirect({ to: '/agents/dashboard' })
   },
 })
 
@@ -65,10 +65,19 @@ const analyticsRoute = createRoute({
   ),
 })
 
+const dashboardRoute = createRoute({
+  getParentRoute: () => agentsRoute,
+  path: '/dashboard',
+  component: lazyRouteComponent(
+    () => import('@/features/agents/dashboard/DashboardPage'),
+    'DashboardPage',
+  ),
+})
+
 const routeTree = rootRoute.addChildren([
   workspaceRoute,
   settingsRoute,
-  agentsRoute.addChildren([accountsRoute, analyticsRoute]),
+  agentsRoute.addChildren([dashboardRoute, accountsRoute, analyticsRoute]),
 ])
 
 export function createAppRouter(history: RouterHistory = createHashHistory()) {

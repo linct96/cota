@@ -1,11 +1,14 @@
 import { z } from 'zod'
-import { modelPriceKeySchema, modelPriceSchema } from '../../shared/usage-analytics'
+import {
+  modelPriceKeySchema,
+  modelPriceSchema,
+  reasoningEffortsSchema,
+} from '../../shared/usage-analytics'
 import type { ModelPrice, ModelPriceKey } from '../../shared/usage-analytics'
 import { json, object, readOptional, writePrivate } from '../accounts/files'
 
-const catalogProviders = ['openai', 'anthropic', 'google', 'deepseek', 'xai']
 const priceFileSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   prices: z.array(modelPriceSchema).max(10_000),
 })
 const batchSchema = z.array(modelPriceSchema).min(1).max(500)
@@ -69,7 +72,7 @@ export class ModelPrices {
     const operation = this.queue.then(async () => {
       const prices = await this.list()
       change(prices)
-      const data = priceFileSchema.parse({ version: 1, prices })
+      const data = priceFileSchema.parse({ version: 2, prices })
       await writePrivate(this.path, json(data))
     })
     this.queue = operation.catch(() => {})
@@ -77,11 +80,18 @@ export class ModelPrices {
   }
 }
 
+function pricePerMillion(value: unknown): number | null {
+  if (typeof value !== 'string' || !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value)) return null
+  const [coefficient, exponent = '0'] = value.toLowerCase().split('e')
+  const rate = Number(`${coefficient}e${Number(exponent) + 6}`)
+  return Number.isFinite(rate) && rate <= 1_000_000 ? rate : null
+}
+
 export async function fetchModelPrices(): Promise<ModelPrice[]> {
-  const response = await fetch('https://models.dev/api.json', {
+  const response = await fetch('https://openrouter.ai/api/v1/models', {
     signal: AbortSignal.timeout(20_000),
   })
-  if (!response.ok || !response.body) throw new Error('无法加载 models.dev 模型定价。')
+  if (!response.ok || !response.body) throw new Error('无法加载 OpenRouter 模型定价。')
   const maxBytes = 16 * 1024 * 1024
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
@@ -89,40 +99,42 @@ export async function fetchModelPrices(): Promise<ModelPrice[]> {
   try {
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
       size += chunk.value.byteLength
-      if (size > maxBytes) throw new Error('models.dev 返回的数据过大。')
+      if (size > maxBytes) throw new Error('OpenRouter 返回的数据过大。')
       chunks.push(chunk.value)
     }
   } finally {
     await reader.cancel().catch(() => {})
   }
-  let catalog: Record<string, unknown>
+  let catalog: unknown[]
   try {
-    catalog = object(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    const { data } = object(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    if (!Array.isArray(data)) throw new Error()
+    catalog = data
   } catch {
-    throw new Error('models.dev 返回了无效数据。')
+    throw new Error('OpenRouter 返回了无效的模型目录。')
   }
   const items: ModelPrice[] = []
-  for (const provider of catalogProviders) {
-    const models = object(object(catalog[provider]).models)
-    for (const [model, raw] of Object.entries(models)) {
-      const cost = object(object(raw).cost)
-      const validPrice = (value: unknown) =>
-        typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1_000_000
-          ? value
-          : null
-      const parsed = modelPriceSchema.safeParse({
-        provider,
-        model,
-        input: validPrice(cost.input),
-        output: validPrice(cost.output),
-        cacheRead: validPrice(cost.cache_read),
-        cacheWrite: validPrice(cost.cache_write),
-      })
-      if (parsed.success && (parsed.data.input !== null || parsed.data.output !== null))
-        items.push(parsed.data)
-    }
+  for (const raw of catalog) {
+    const { id, pricing, reasoning } = object(raw)
+    const identity = typeof id === 'string' && /^([a-z0-9-]+)\/([^/\s]+)$/.exec(id)
+    if (!identity) continue
+    const [, provider, model] = identity
+    const rates = object(pricing)
+    const efforts = reasoningEffortsSchema.safeParse(object(reasoning).supported_efforts).data
+    // shortcut: flat Token rates only; add pricing overrides when context tiers are supported.
+    const parsed = modelPriceSchema.safeParse({
+      provider,
+      model,
+      input: pricePerMillion(rates.prompt),
+      output: pricePerMillion(rates.completion),
+      cacheRead: pricePerMillion(rates.input_cache_read),
+      cacheWrite: pricePerMillion(rates.input_cache_write),
+      ...(efforts?.length ? { reasoningEfforts: efforts } : {}),
+    })
+    if (parsed.success && (parsed.data.input !== null || parsed.data.output !== null))
+      items.push(parsed.data)
   }
-  if (!items.length) throw new Error('models.dev 未返回可用的模型定价。')
+  if (!items.length) throw new Error('OpenRouter 未返回可用的模型定价。')
   return items.sort(
     (a, b) => a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model),
   )

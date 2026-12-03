@@ -3,6 +3,7 @@ import { cn } from 'cn'
 import { Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { unwrap } from '../../../../../shared/contracts'
+import { createModelPriceLookup } from '../../../../../shared/usage-analytics'
 import type { ModelPrice } from '../../../../../shared/usage-analytics'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -141,7 +142,13 @@ export function PricingCatalog({
     setVisibleCount,
     setSelected,
   } = catalog
-  const unpricedKeys = new Set(unpricedModels.map(priceKey))
+  const lookup = createModelPriceLookup(items)
+  const unpricedKeys = new Set(
+    unpricedModels.flatMap((model) => {
+      const match = lookup(model)
+      return match ? [priceKey(match)] : []
+    }),
+  )
   const providers = Array.from(new Set(items.map((item) => item.provider)))
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const matches = items.filter((item) => {
@@ -150,8 +157,12 @@ export function PricingCatalog({
     if (statusFilter === 'unadded' && existing.has(id)) return false
     if (statusFilter === 'unpriced' && !unpricedKeys.has(id)) return false
     if (!terms.length) return true
-    const haystack = `${item.provider} ${item.model}`.toLowerCase()
-    return terms.every((term) => haystack.includes(term))
+    const haystack = `${item.provider}/${item.model}`.toLowerCase()
+    return terms.every(
+      (term) =>
+        haystack.includes(term) ||
+        item.reasoningEfforts?.some((effort) => `${haystack}-${effort}`.includes(term)),
+    )
   })
   const selectableMatches = matches.filter((item) => !existing.has(priceKey(item)))
   const selectedInViewCount = selectableMatches.filter((item) =>
@@ -256,7 +267,7 @@ export function PricingCatalog({
           <ToggleGroupItem className="pricing-status-option" value="unadded">
             未添加
           </ToggleGroupItem>
-          {(unpricedKeys.size > 0 || statusFilter === 'unpriced') && (
+          {(unpricedModels.length > 0 || statusFilter === 'unpriced') && (
             <ToggleGroupItem className="pricing-status-option" value="unpriced">
               未定价
             </ToggleGroupItem>
