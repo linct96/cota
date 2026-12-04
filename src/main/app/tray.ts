@@ -24,7 +24,7 @@ export function createAppTray(options: {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       {
-        label: `显示 ${options.appName}`,
+        label: '打开 Cota',
         click: options.showWindow,
       },
       {
@@ -35,8 +35,8 @@ export function createAppTray(options: {
         },
       },
       { type: 'separator' },
-      { role: 'quit', label: '退出 Cota（保留终端会话）' },
-      { label: '结束全部任务并退出', click: options.stopAllAndQuit },
+      { role: 'quit', label: '退出' },
+      { label: '完全退出', click: options.stopAllAndQuit },
     ]),
   )
   if (process.platform !== 'darwin') {
