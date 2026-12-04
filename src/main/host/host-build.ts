@@ -1,12 +1,16 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { writePrivate } from '../accounts/files'
 import { daemonDataDirectory } from '../app/paths'
 import { isWindows } from '../system/platform'
 import { HOST_BUILD_ID } from './host-protocol'
+
+// Electron's patched fs sees app.asar as a virtual directory, not the bundle file on disk.
+const { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm } =
+  (process.getBuiltinModule('original-fs') as { promises: typeof fs } | undefined)?.promises ?? fs
 
 export type HostBuild = { id: string; command: string; entry: string }
 
