@@ -143,8 +143,8 @@ export const ProjectSidebar = memo(function ProjectSidebar({
       removeProject(projectPath) {
         setRemoval({ projectPath })
       },
-      removeWorkspace(workspace) {
-        if (workspace.kind === 'git-worktree') void removeWorkspace(workspace.id)
+      removeWorkspace(workspace, mode) {
+        if (workspace.kind === 'git-worktree') void removeWorkspace(workspace.id, mode)
         else setRemoval({ projectPath: workspace.projectPath, workspace })
       },
       createWorktree: setWorktreeProject,

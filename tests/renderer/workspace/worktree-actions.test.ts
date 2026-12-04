@@ -181,6 +181,31 @@ describe('Worktree transactions and recovery', () => {
     ).toBeNull()
   })
 
+  it('blocks renaming a missing Worktree and removes only its Cota association', async () => {
+    const value = managedWorktree()
+    const scan = scanFor(value)
+    scan.entries[0].status = 'missing'
+    useWorkspace.setState({
+      workspaces: [value.workspace],
+      worktreeRecords: [value.record],
+      worktreeScans: { [value.record.projectPath]: scan },
+    })
+    vi.mocked(api.scanWorktrees).mockResolvedValue({ ok: true, value: scan })
+    vi.mocked(api.unlinkGitWorktree)
+      .mockResolvedValueOnce({ ok: true, value: false })
+      .mockResolvedValueOnce({ ok: true, value: true })
+
+    const { renameWorkspace, removeWorkspace } = useWorkspace.getState()
+    expect(renameWorkspace(value.workspace.id, 'new name')).toBe(false)
+    expect(await removeWorkspace(value.workspace.id, 'unlink')).toBe(false)
+    expect(useWorkspace.getState().workspaces).toEqual([value.workspace])
+    expect(await removeWorkspace(value.workspace.id, 'unlink')).toBe(true)
+    expect(useWorkspace.getState().workspaces).toEqual([])
+    expect(useWorkspace.getState().worktreeRecords).toEqual([])
+    expect(api.unlinkGitWorktree).toHaveBeenLastCalledWith(value.record.id)
+    expect(api.removeGitWorktree).not.toHaveBeenCalled()
+  })
+
   it('keeps metadata on cancellation or deletion failure; only confirmed success removes it', async () => {
     const value = managedWorktree()
     const local = {

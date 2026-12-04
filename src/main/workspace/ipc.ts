@@ -266,9 +266,10 @@ export function registerWorkspaceIPC(deps: {
           ...terminals,
           confirm: () =>
             renderer.confirm({
-              title: '移除工作区关联',
-              description: '将结束关联终端并移除 Cota 工作区与登记，不删除工作树目录或本地分支。',
-              confirmLabel: '删除',
+              title: '移除工作区',
+              description:
+                '将结束关联终端并从 Cota 移除工作区，不删除本地文件、Git 工作树登记或分支。',
+              confirmLabel: '移除',
             }),
         }),
       config.snapshot().worktreeRecords.find((record) => record.id === id)?.projectPath,

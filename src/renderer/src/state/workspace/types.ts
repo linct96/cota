@@ -90,7 +90,7 @@ export interface WorkspaceState {
   selectProject: (path: string, workspaceId?: string) => Promise<boolean>
   newWorkspace: (path: string, name?: string) => Promise<boolean>
   renameWorkspace: (id: string, name: string) => boolean
-  removeWorkspace: (id: string) => Promise<boolean>
+  removeWorkspace: (id: string, mode?: 'unlink') => Promise<boolean>
   removeProject: (path: string) => Promise<boolean>
   newTerminal: (
     provider?: AgentProvider,

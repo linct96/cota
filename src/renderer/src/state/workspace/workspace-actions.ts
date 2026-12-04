@@ -134,34 +134,44 @@ export const createWorkspaceActions: StateCreator<
 
     renameWorkspace(id, name) {
       if (get().removingWorkspace) return false
-      if (!get().workspaces.some((workspace) => workspace.id === id)) {
+      const workspace = get().workspaces.find((entry) => entry.id === id)
+      if (!workspace) {
         console.error('工作区不存在，可能已被删除')
         return false
       }
+      if (
+        workspace.kind === 'git-worktree' &&
+        get().worktreeScans[workspace.projectPath]?.entries.some(
+          (entry) => entry.record.id === workspace.worktreeId && entry.status === 'missing',
+        )
+      )
+        return false
       const workspaceName = name.trim()
       if (!workspaceName || workspaceName.length > 1024) {
         console.error('请输入工作区名称（上限 1024 字符）')
         return false
       }
       set((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id === id ? { ...workspace, name: workspaceName } : workspace,
+        workspaces: state.workspaces.map((entry) =>
+          entry.id === id ? { ...entry, name: workspaceName } : entry,
         ),
       }))
       return true
     },
 
-    async removeWorkspace(id) {
+    async removeWorkspace(id, mode) {
       const workspace = get().workspaces.find((item) => item.id === id)
       if (!workspace || get().removingWorkspace || get().creatingWorktree) return false
       if (workspace.kind === 'git-worktree') {
         try {
-          await get().removeWorktree(workspace.worktreeId)
+          const unlink = mode === 'unlink'
+          await get().removeWorktree(workspace.worktreeId, !unlink, unlink)
           return !get().workspaces.some((item) => item.id === id)
         } catch {
           return false
         }
       }
+      if (mode === 'unlink') return false
       if (
         !get().workspaces.some(
           (item) =>

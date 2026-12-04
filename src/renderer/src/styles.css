@@ -724,7 +724,8 @@ body:has(
   .workspace-tab-actions-overlay::before,
   .ui-resizable-handle::before,
   .source-control-history-commit,
-  .source-control-history-commit-actions {
+  .source-control-history-commit-actions,
+  .project-item-name[data-worktree-missing='true'] {
     transition: none;
   }
   .terminal-host-reconnecting-pill,
@@ -1039,6 +1040,41 @@ button:not([data-slot='button']):focus-visible {
   background-color: var(--background);
   color: var(--foreground);
   box-shadow: var(--shadow-xs);
+}
+.project-item-name[data-worktree-missing='true'] {
+  opacity: 0.68;
+  transition: opacity 150ms ease;
+}
+.project-item:is(:hover, .project-item-active) .project-item-name[data-worktree-missing='true'] {
+  opacity: 0.88;
+}
+.project-item-worktree-status {
+  height: 1.0625rem;
+  gap: 0.1875rem;
+  padding: 0 0.3125rem;
+  border-radius: var(--radius-xs);
+  line-height: 1;
+}
+.project-item-worktree-status[data-worktree-tone='destructive'] {
+  border-color: color-mix(in oklab, var(--destructive) 28%, transparent);
+  background-color: color-mix(in oklab, var(--destructive) 9%, transparent);
+}
+.dark .project-item-worktree-status[data-worktree-tone='destructive'] {
+  border-color: color-mix(in oklab, var(--destructive) 34%, transparent);
+  background-color: color-mix(in oklab, var(--destructive) 14%, transparent);
+}
+.project-item-worktree-status[data-worktree-tone='warning'] {
+  border-color: color-mix(in oklab, var(--warning) 30%, transparent);
+  background-color: color-mix(in oklab, var(--warning) 10%, transparent);
+}
+.dark .project-item-worktree-status[data-worktree-tone='warning'] {
+  border-color: color-mix(in oklab, var(--warning) 34%, transparent);
+  background-color: color-mix(in oklab, var(--warning) 14%, transparent);
+}
+.project-item-worktree-status[data-worktree-tone='neutral'] {
+  border-color: var(--border);
+  background-color: var(--secondary);
+  color: var(--app-muted-foreground);
 }
 .project-group-row,
 .project-folder-row,

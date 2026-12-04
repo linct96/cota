@@ -54,6 +54,15 @@ export function WorkspaceNameDialog({
   const [workspaceSaveError, setWorkspaceSaveError] = useState<string>()
   const workspaceSavePending = useRef(false)
   const [checkingWorktree, setCheckingWorktree] = useState(false)
+  const editingRecord = workspaceDialog?.worktree
+  const editingScan =
+    (editingRecord &&
+      state.worktreeScans[editingRecord.projectPath]?.entries.find(
+        (entry) => entry.record.id === editingRecord.id,
+      )) ||
+    workspaceDialog?.scan
+  const worktreeMissing = editingScan?.status === 'missing'
+  const nameDisabled = savingWorkspace || worktreeMissing
   const workspaceForm = useForm({
     defaultValues: { name: workspaceDialog?.name || '' },
     validationLogic: revalidateLogic({ mode: 'change' }),
@@ -62,6 +71,7 @@ export function WorkspaceNameDialog({
       if (
         !workspaceNameDialog.open ||
         !workspaceDialog ||
+        worktreeMissing ||
         workspaceSavePending.current ||
         state.removingWorkspace
       )
@@ -86,13 +96,6 @@ export function WorkspaceNameDialog({
       }
     },
   })
-  const editingRecord = workspaceDialog?.worktree
-  const editingScan =
-    (editingRecord &&
-      state.worktreeScans[editingRecord.projectPath]?.entries.find(
-        (entry) => entry.record.id === editingRecord.id,
-      )) ||
-    workspaceDialog?.scan
 
   useEffect(() => {
     if (!editingRecord) return
@@ -160,7 +163,7 @@ export function WorkspaceNameDialog({
                   <Field
                     className="workspace-name-field"
                     data-invalid={invalid}
-                    data-disabled={savingWorkspace}
+                    data-disabled={nameDisabled}
                   >
                     <FieldLabel className="workspace-name-label" htmlFor="workspace-name">
                       工作区名称
@@ -172,7 +175,7 @@ export function WorkspaceNameDialog({
                       value={field.state.value}
                       onChange={(event) => field.handleChange(event.target.value)}
                       onBlur={field.handleBlur}
-                      disabled={savingWorkspace}
+                      disabled={nameDisabled}
                       required
                       autoComplete="off"
                       aria-invalid={invalid}
@@ -232,7 +235,7 @@ export function WorkspaceNameDialog({
                     }
                   }}
                 >
-                  移除关联（保留目录和分支）
+                  移除工作区
                 </Button>
               )}
               {state.worktreeError && (
@@ -258,7 +261,7 @@ export function WorkspaceNameDialog({
             <Button
               type="submit"
               className="workspace-name-confirm"
-              disabled={savingWorkspace || !!state.removingWorkspace}
+              disabled={nameDisabled || !!state.removingWorkspace}
             >
               {workspaceDialog?.id ? '保存修改' : '创建工作区'}
             </Button>
