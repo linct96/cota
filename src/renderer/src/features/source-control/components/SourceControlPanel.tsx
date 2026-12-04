@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { unwrap } from '../../../../../shared/contracts'
 import type { ProjectWorkspace } from '../../../../../shared/contracts'
-import type { GitFailureDetails, GitMutation } from '../../../../../shared/source-control'
+import type {
+  GitFailureDetails,
+  GitMutation,
+  GitRemoteMutation,
+} from '../../../../../shared/source-control'
 import { useGitBranches } from '@/state/git-branches-store'
 import { EMPTY_SOURCE_CONTROL, useSourceControl } from '@/state/source-control-store'
+import { isRemoteMutationAction } from '@/features/source-control/lib/network-actions'
 import { createSourceControlRefreshQueue } from '@/features/source-control/lib/source-control-refresh'
 import { useSourceControlWatch } from '@/features/source-control/hooks/use-source-control-watch'
 import { useCommitMessageGeneration } from '@/features/source-control/hooks/use-commit-message-generation'
@@ -43,7 +48,7 @@ export function SourceControlPanel({
   const [error, setError] = useState<SourceControlError>()
   const [readError, setReadError] = useState<string>()
   const [pending, setPending] = useState(false)
-  const [syncing, setSyncing] = useState(false)
+  const [activeRemoteAction, setActiveRemoteAction] = useState<GitRemoteMutation['action']>()
   const target = useMemo(
     () => ({ projectPath: workspace.projectPath, workspaceId: workspace.id }),
     [workspace.projectPath, workspace.id],
@@ -119,7 +124,7 @@ export function SourceControlPanel({
     if (writing.current) return false
     writing.current = true
     setPending(true)
-    setSyncing(input.action === 'sync')
+    setActiveRemoteAction(isRemoteMutationAction(input.action) ? input.action : undefined)
     setError(undefined)
     let failure: GitFailureDetails | undefined
     try {
@@ -175,7 +180,7 @@ export function SourceControlPanel({
         writing.current = false
         if (isMounted()) {
           setPending(false)
-          setSyncing(false)
+          setActiveRemoteAction(undefined)
         }
         refreshQueue.flush()
       }
@@ -231,7 +236,7 @@ export function SourceControlPanel({
           <SourceControlChangesPanel
             workspace={workspace}
             pending={pending}
-            syncing={syncing}
+            activeRemoteAction={activeRemoteAction}
             references={references}
             generation={generation}
             writing={writing}
@@ -266,7 +271,7 @@ export function SourceControlPanel({
             active={active && selected && session.mode === 'review'}
             status={status}
             references={references}
-            pending={pending || syncing}
+            pending={pending || !!activeRemoteAction}
           />
         </TabsContent>
         <TabsContent

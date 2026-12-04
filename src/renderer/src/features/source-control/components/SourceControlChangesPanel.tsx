@@ -23,7 +23,7 @@ export function SourceControlChangesPanel(props: SourceControlChangesPanelProps)
       <SourceControlNetworkActions
         workspace={props.workspace}
         pending={props.pending}
-        syncing={props.syncing}
+        activeRemoteAction={props.activeRemoteAction}
         references={references}
         mutate={props.mutate}
         selectedRemote={selectedRemote}

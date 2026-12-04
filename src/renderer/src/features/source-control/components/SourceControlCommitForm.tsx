@@ -96,14 +96,21 @@ export function SourceControlCommitForm({
         return
       }
       const identity = { ...target, branch: current.branch, head: current.head }
+      const isPublish = !current.tracking
       const pushed = await mutate(
         current.tracking
           ? { ...identity, action: 'push', tracking: current.tracking }
           : { ...identity, action: 'publish', remote: selectedRemote },
       )
       if (isMounted()) {
-        if (pushed) toast.success('提交并推送成功', { description: workspace.name })
-        else toast.warning('提交已成功，未完成推送。', { description: workspace.name })
+        if (pushed)
+          toast.success(isPublish ? '提交并发布成功' : '提交并推送成功', {
+            description: workspace.name,
+          })
+        else
+          toast.warning(isPublish ? '提交已成功，未完成发布。' : '提交已成功，未完成推送。', {
+            description: workspace.name,
+          })
       }
     },
   })
@@ -120,6 +127,9 @@ export function SourceControlCommitForm({
   const hasConflicts = status?.entries.some((entry) => entry.area === 'conflict')
   const hasStaged = status?.entries.some((entry) => entry.area === 'staged')
   const commitDisabled = disabled || hasConflicts || (!status.merge && !hasStaged)
+  const isUnpublishedBranch = !!status?.branch && !status.tracking && !status.upstream
+  const commitAndPushDisabled =
+    commitDisabled || !status.branch || (!status.tracking && (!!status.upstream || !selectedRemote))
   return (
     <Collapsible
       className="source-control-commit flex shrink-0 flex-col gap-2 px-2 py-1.5"
@@ -302,11 +312,17 @@ export function SourceControlCommitForm({
                   <DropdownMenuGroup className="source-control-commit-menu-actions">
                     <DropdownMenuItem
                       className="source-control-commit-and-push"
-                      disabled={commitDisabled || unavailable}
+                      disabled={commitAndPushDisabled || unavailable}
                       onClick={() => void form.handleSubmit({ push: true })}
                     >
                       <Upload className="source-control-commit-and-push-icon" />
-                      {status?.merge ? '完成合并并推送' : '提交并推送'}
+                      {status?.merge
+                        ? isUnpublishedBranch
+                          ? '完成合并并发布'
+                          : '完成合并并推送'
+                        : isUnpublishedBranch
+                          ? '提交并发布'
+                          : '提交并推送'}
                     </DropdownMenuItem>
                   </DropdownMenuGroup>
                 </DropdownMenuContent>

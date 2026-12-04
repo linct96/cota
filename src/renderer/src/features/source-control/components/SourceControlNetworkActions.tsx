@@ -1,7 +1,17 @@
 import { useMemo } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, CloudDownload, RefreshCw, Upload } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  CloudDownload,
+  LoaderCircle,
+  RefreshCw,
+  Upload,
+} from 'lucide-react'
 import { useSourceControl } from '@/state/source-control-store'
 import { useLoadingIndicator } from '@/hooks/use-loading-indicator'
+import { resolveNetworkActions } from '@/features/source-control/lib/network-actions'
+import type { RemoteAction } from '@/features/source-control/lib/network-actions'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
@@ -15,37 +25,77 @@ import {
 import { SourceControlBranchPicker } from './SourceControlBranchPicker'
 import type { SourceControlChangesPanelProps } from './source-control-changes-types'
 
+function RemoteActionIcon({
+  action,
+  loading = false,
+  inlineStart = false,
+}: {
+  action: RemoteAction
+  loading?: boolean
+  inlineStart?: boolean
+}) {
+  const iconProps = inlineStart ? { 'data-icon': 'inline-start' as const, 'aria-hidden': true } : {}
+  if (loading) {
+    if (action === 'sync')
+      return (
+        <RefreshCw className="source-control-sync-icon motion-safe:animate-spin" {...iconProps} />
+      )
+    return (
+      <LoaderCircle
+        className="source-control-network-loading-icon motion-safe:animate-spin"
+        {...iconProps}
+      />
+    )
+  }
+  switch (action) {
+    case 'sync':
+      return <RefreshCw className="source-control-sync-icon" {...iconProps} />
+    case 'pull':
+      return <ArrowDown className="source-control-pull-icon" {...iconProps} />
+    case 'push':
+      return <ArrowUp className="source-control-push-icon" {...iconProps} />
+    case 'publish':
+      return <Upload className="source-control-publish-icon" {...iconProps} />
+    case 'fetch':
+      return <CloudDownload className="source-control-fetch-icon" {...iconProps} />
+  }
+}
+
+const actionClassName: Record<RemoteAction, string> = {
+  sync: 'source-control-sync',
+  pull: 'source-control-pull',
+  push: 'source-control-push',
+  publish: 'source-control-publish',
+  fetch: 'source-control-fetch',
+}
+
 export function SourceControlNetworkActions({
   workspace,
   pending,
-  syncing,
+  activeRemoteAction,
   references,
   mutate,
   selectedRemote,
 }: Pick<
   SourceControlChangesPanelProps,
-  'workspace' | 'pending' | 'syncing' | 'references' | 'mutate'
+  'workspace' | 'pending' | 'activeRemoteAction' | 'references' | 'mutate'
 > & { selectedRemote: string }) {
   const status = useSourceControl((state) => state.sessions[workspace.id]?.status)
   const disabled = pending || !status
-  const syncLoading = useLoadingIndicator(syncing)
   const target = useMemo(
     () => ({ projectPath: workspace.projectPath, workspaceId: workspace.id }),
     [workspace.projectPath, workspace.id],
   )
-  const hasTracking = !!status?.tracking
-  const networkDisabled = disabled || !references
-  const mergePending = !!status?.merge
-  const pushDisabled =
-    networkDisabled ||
-    mergePending ||
-    !status.branch ||
-    (hasTracking
-      ? !references.remotes.includes(status.tracking!.remote)
-      : !selectedRemote || !!status.upstream)
-  const hasConflicts = status?.entries.some((entry) => entry.area === 'conflict')
-  const syncDisabled = pushDisabled || !status.head || !status.tracking || hasConflicts
-  async function remoteAction(action: 'fetch' | 'pull' | 'push' | 'publish' | 'sync') {
+  const resolved = useMemo(
+    () =>
+      status ? resolveNetworkActions({ status, references, selectedRemote, pending }) : undefined,
+    [status, references, selectedRemote, pending],
+  )
+  const primary = resolved?.primary
+  const primaryBusy = !!primary && activeRemoteAction === primary.action
+  const primaryLoading = useLoadingIndicator(primaryBusy)
+
+  async function remoteAction(action: RemoteAction) {
     if (action === 'fetch') return mutate({ ...target, action, remote: selectedRemote })
     if (!status?.branch || !status.head) return
     const identity = { branch: status.branch, head: status.head }
@@ -54,10 +104,11 @@ export function SourceControlNetworkActions({
     if (status.tracking)
       return mutate({ ...target, ...identity, action, tracking: status.tracking })
   }
+
   return (
     <div className="source-control-context min-w-0 flex-none px-2 py-1.5">
       <div className="source-control-branch-row flex min-w-0 items-center justify-between gap-1">
-        {status && (
+        {status && resolved && primary && (
           <>
             <SourceControlBranchPicker
               mode="switch"
@@ -98,36 +149,40 @@ export function SourceControlNetworkActions({
               <Button
                 variant="outline"
                 size="sm"
-                className="source-control-sync"
-                disabled={syncDisabled || syncLoading}
-                title={mergePending ? '请先解决冲突并完成当前合并提交，再同步。' : undefined}
-                aria-busy={syncing || syncLoading}
-                aria-label={syncing || syncLoading ? '正在同步' : undefined}
-                onClick={() => void remoteAction('sync')}
+                className={cn('source-control-network-primary', actionClassName[primary.action])}
+                disabled={primary.disabled || primaryLoading}
+                title={primary.title}
+                aria-busy={primaryBusy || primaryLoading}
+                aria-label={primaryBusy || primaryLoading ? primary.loadingLabel : undefined}
+                onClick={() => void remoteAction(primary.action)}
               >
-                <RefreshCw
-                  className={cn(
-                    'source-control-sync-icon',
-                    syncLoading && 'motion-safe:animate-spin',
+                <RemoteActionIcon action={primary.action} loading={primaryLoading} inlineStart />
+                {primary.label}
+                {primary.action === 'sync' &&
+                  ((primary.ahead ?? 0) > 0 || (primary.behind ?? 0) > 0) && (
+                    <span className="source-control-sync-counts flex shrink-0 items-center gap-0.5 tabular-nums">
+                      {(primary.ahead ?? 0) > 0 && (
+                        <>
+                          <ArrowUp className="source-control-ahead-icon" aria-hidden="true" />
+                          {primary.ahead}
+                        </>
+                      )}
+                      {(primary.behind ?? 0) > 0 && (
+                        <>
+                          <ArrowDown className="source-control-behind-icon" aria-hidden="true" />
+                          {primary.behind}
+                        </>
+                      )}
+                    </span>
                   )}
-                  data-icon="inline-start"
-                  aria-hidden="true"
-                />
-                同步
-                {status.upstream && (status.ahead > 0 || status.behind > 0) && (
-                  <span className="source-control-sync-counts flex shrink-0 items-center gap-0.5 tabular-nums">
-                    {status.ahead > 0 && (
-                      <>
-                        <ArrowUp className="source-control-ahead-icon" aria-hidden="true" />
-                        {status.ahead}
-                      </>
-                    )}
-                    {status.behind > 0 && (
-                      <>
-                        <ArrowDown className="source-control-behind-icon" aria-hidden="true" />
-                        {status.behind}
-                      </>
-                    )}
+                {primary.action === 'push' && (primary.ahead ?? 0) > 0 && (
+                  <span className="source-control-push-count shrink-0 tabular-nums">
+                    {primary.ahead}
+                  </span>
+                )}
+                {primary.action === 'pull' && (primary.behind ?? 0) > 0 && (
+                  <span className="source-control-pull-count shrink-0 tabular-nums">
+                    {primary.behind}
                   </span>
                 )}
               </Button>
@@ -142,45 +197,18 @@ export function SourceControlNetworkActions({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent className="source-control-network-menu" align="end">
                   <DropdownMenuGroup className="source-control-network-menu-actions">
-                    <DropdownMenuItem
-                      className="source-control-pull"
-                      disabled={syncDisabled}
-                      title={
-                        hasConflicts
-                          ? '请先解决现有合并冲突。'
-                          : mergePending
-                            ? '请先完成当前合并提交，再拉取。'
-                            : '从上游拉取（仅快进）'
-                      }
-                      onClick={() => void remoteAction('pull')}
-                    >
-                      <ArrowDown className="source-control-pull-icon" />
-                      拉取
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      className="source-control-push"
-                      disabled={pushDisabled || !status.head}
-                      title={
-                        mergePending
-                          ? '请先完成当前合并提交，再推送。'
-                          : status.tracking
-                            ? `推送至 ${status.tracking.remote}/${status.tracking.branch}`
-                            : `发布到 ${selectedRemote}/${status.branch || ''}`
-                      }
-                      onClick={() => void remoteAction(hasTracking ? 'push' : 'publish')}
-                    >
-                      <Upload className="source-control-push-icon" />
-                      {hasTracking ? '推送' : '发布分支'}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      className="source-control-fetch"
-                      disabled={networkDisabled || !selectedRemote}
-                      title={`从 ${selectedRemote || '远端'} 获取分支，不改工作文件`}
-                      onClick={() => void remoteAction('fetch')}
-                    >
-                      <CloudDownload className="source-control-fetch-icon" />
-                      Fetch
-                    </DropdownMenuItem>
+                    {resolved.menu.map((item) => (
+                      <DropdownMenuItem
+                        key={item.action}
+                        className={actionClassName[item.action]}
+                        disabled={item.disabled}
+                        title={item.title}
+                        onClick={() => void remoteAction(item.action)}
+                      >
+                        <RemoteActionIcon action={item.action} />
+                        {item.menuLabel}
+                      </DropdownMenuItem>
+                    ))}
                   </DropdownMenuGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
