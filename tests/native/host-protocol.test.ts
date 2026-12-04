@@ -399,6 +399,43 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
     expect(await second.request('list', [])).toEqual([])
   })
 
+  it('settles a list reply after an overdue deadline tick without retrying', async () => {
+    const connection = await client()
+    let markEntered!: () => void
+    let sendReply!: (value: []) => void
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve
+    })
+    const reply = new Promise<[]>((resolve) => {
+      sendReply = resolve
+    })
+    const list = vi.spyOn(server.manager, 'list').mockImplementationOnce(() => {
+      markEntered()
+      return reply
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const now = performance.now.bind(performance)
+    let pausedMs = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + pausedMs)
+    try {
+      const result = connection.request('list', [])
+      void result.catch(() => {})
+      await entered
+      vi.advanceTimersByTime(29_750)
+      pausedMs = 60_000
+      sendReply([])
+      // Run the overdue timer before the socket can deliver the reply.
+      vi.advanceTimersByTime(250)
+      await expect(result).resolves.toEqual([])
+      expect(list).toHaveBeenCalledOnce()
+      expect(connection.connectionState).toBe('connected')
+    } finally {
+      sendReply([])
+      clock.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps sibling requests usable when one Host request times out', async () => {
     const connection = await client()
     const options = {
@@ -417,7 +454,7 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
         settleBusy = resolve
       }),
     )
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     try {
       const result = connection.request('needsCloseConfirmation', [options.id])
       const rejection = expect(result).rejects.toThrow('请求超时')

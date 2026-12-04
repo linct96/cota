@@ -203,8 +203,9 @@ export function registerWorkspaceIPC(deps: {
     assertLifecycle()
     return worktrees.suggestName(path)
   })
+  // Background scans need a current snapshot, not a barrier for unrelated terminal creation.
   handle('git:scan-worktrees', async (path: string) =>
-    worktrees.scanWorktrees(path, await manager.request('list', []), true),
+    worktrees.scanWorktrees(path, await manager.request('list', [true]), true),
   )
   handle('git:create-worktree', (input: unknown) => {
     assertLifecycle()

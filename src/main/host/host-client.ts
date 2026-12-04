@@ -28,8 +28,27 @@ type HostRecovery = {
 const REQUEST_TIMEOUT = 30_000
 const PROBE_TIMEOUT = 3_000
 const RECONNECT_DELAYS = [0, 300, 1_000, 3_000]
+const DEADLINE_TICK_MS = 250
+const DEADLINE_LATE_MS = 100
 
 class HostRequestTimeout extends Error {}
+
+function startRequestDeadline(timeoutMs: number, expire: () => void): () => void {
+  let remaining = timeoutMs
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const arm = () => {
+    const delay = Math.min(remaining || DEADLINE_TICK_MS, DEADLINE_TICK_MS)
+    const due = performance.now() + delay
+    timer = setTimeout(() => {
+      remaining = Math.max(0, remaining - delay)
+      // An overdue timer can run before socket I/O after a freeze. Give the reply a turn first.
+      if (remaining > 0 || performance.now() > due + DEADLINE_LATE_MS) arm()
+      else expire()
+    }, delay)
+  }
+  arm()
+  return () => clearTimeout(timer)
+}
 
 export class HostClient {
   private socket: Socket | undefined
@@ -49,7 +68,7 @@ export class HostClient {
     {
       resolve: (value: unknown) => void
       reject: (error: Error) => void
-      timer: ReturnType<typeof setTimeout>
+      cancelDeadline: () => void
     }
   >()
   private attachments = new Map<string, string>()
@@ -103,7 +122,7 @@ export class HostClient {
       this.socket = undefined
       if (!this.stopped) this.log('socket-close', { reason, pending: this.pending.size })
       for (const request of this.pending.values()) {
-        clearTimeout(request.timer)
+        request.cancelDeadline()
         request.reject(new Error('Terminal Host 连接已断开；操作结果未知。'))
       }
       this.pending.clear()
@@ -164,7 +183,7 @@ export class HostClient {
           return
         }
         this.pending.delete(message.id)
-        clearTimeout(request.timer)
+        request.cancelDeadline()
         if (message.ok) request.resolve(message.value)
         else request.reject(new Error(message.error || 'Terminal Host 操作失败。'))
       },
@@ -328,7 +347,7 @@ export class HostClient {
     // Main requests close only after any required user confirmation.
     if (terminalId) this.send({ type: 'closing', id: terminalId, attachmentId, closing: true })
     const value = await new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const cancelDeadline = startRequestDeadline(timeoutMs, () => {
         this.pending.delete(id)
         if (method === 'attach') {
           const [options] = args as HostMethods['attach']['args']
@@ -339,14 +358,14 @@ export class HostClient {
         }
         this.log('request-timeout', { method, queuedBytes: socket.writableLength })
         reject(new HostRequestTimeout(`Terminal Host 请求超时：${method}；未自动重试。`))
-      }, timeoutMs)
-      this.pending.set(id, { resolve, reject, timer })
+      })
+      this.pending.set(id, { resolve, reject, cancelDeadline })
       const queuedBytes = socket.writableLength
       try {
         sendMessage(socket, { type: 'request', id, method, args })
       } catch (error) {
         this.log('send-failed', { method, queuedBytes, code: hostErrorCode(error) })
-        clearTimeout(timer)
+        cancelDeadline()
         this.pending.delete(id)
         reject(error)
       }

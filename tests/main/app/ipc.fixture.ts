@@ -391,7 +391,7 @@ vi.mock('../../../src/main/host/host-client', () => ({
         if (method === 'closeWorkspace') return mocks.closeWorkspace(...args)
         if (method === 'closeProject') return mocks.closeProject(...args)
         if (method === 'create') return mocks.create(...args)
-        if (method === 'list') return mocks.list()
+        if (method === 'list') return mocks.list(...args)
         if (method === 'setScrollback') return mocks.setScrollback(...args)
         if (method === 'readAgent') return mocks.readAgent(...args)
         if (method === 'hasLive') return mocks.hasLive()

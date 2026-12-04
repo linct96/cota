@@ -25,6 +25,14 @@ describe('Git IPC trust boundaries', () => {
     expect(mocks.createWorktree).not.toHaveBeenCalled()
   })
 
+  it('scans worktrees without waiting for in-flight terminal creation', async () => {
+    const sessions = [{ id: randomUUID() }]
+    mocks.list.mockResolvedValueOnce(sessions)
+    expect(await mocks.handlers.get('git:scan-worktrees')!(event, path)).toMatchObject({ ok: true })
+    expect(mocks.list).toHaveBeenCalledExactlyOnceWith(true)
+    expect(mocks.scanWorktrees).toHaveBeenCalledExactlyOnceWith(path, sessions, true)
+  })
+
   it('hosting account cache IPC uses trusted frames and returns scan results and cached accounts', async () => {
     const cache = {
       entries: { github: { failed: false, result: { status: 'disconnected', message: 'none' } } },
