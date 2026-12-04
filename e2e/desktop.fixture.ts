@@ -68,7 +68,8 @@ export const test = base.extend<{ desktop: Desktop }>({
       const configDirectory = join(home, '.cota-dev')
       const profile = join(root, 'profile', 'Cota Dev')
       const files = appPaths(configDirectory, profile)
-      const hostPath = hostDirectory(profile)
+      const hostPath = hostDirectory(profile, configDirectory)
+      const hostRecord = join(profile, 'daemon', 'runtime.json')
       const logs: string[] = []
       const rendererErrors: string[] = []
       const tracePaths: string[] = []
@@ -107,11 +108,11 @@ export const test = base.extend<{ desktop: Desktop }>({
       }
 
       async function withHost<T>(action: (client: HostClient) => Promise<T>): Promise<T> {
-        const info = JSON.parse(await readFile(join(hostPath, 'runtime.json'), 'utf8'))
+        const info = JSON.parse(await readFile(hostRecord, 'utf8'))
         assert.equal(info.version, HOST_PROTOCOL)
         assert.match(info.token, /^[a-f0-9]{64}$/)
         assert.ok(Number.isSafeInteger(info.pid) && info.pid > 1)
-        const socket = connect(join(hostPath, 'host.sock'))
+        const socket = connect(join(info.directory, 'host.sock'))
         socket.setTimeout(10_000, () => socket.destroy(new Error('E2E Host request timeout')))
         const client = new HostClient(socket, () => {})
         try {
@@ -350,7 +351,7 @@ export const test = base.extend<{ desktop: Desktop }>({
         }
         try {
           await stopTracing().catch((error) => logs.push(String(error)))
-          const text = await optionalText(join(hostPath, 'runtime.json'))
+          const text = await optionalText(hostRecord)
           if (text) {
             const info = JSON.parse(text)
             assert.ok(Number.isSafeInteger(info.pid) && info.pid > 1)

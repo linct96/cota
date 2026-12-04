@@ -12,6 +12,7 @@ import type { AgentCliInstallTerminals } from '../agents/cli/install-terminal'
 import { forceStopTerminalHost } from '../host/host-client'
 import type { HostClient } from '../host/host-client'
 import type { AppRenderer } from './renderer'
+import { appConfigDirectory } from './paths'
 
 export type RemovalTarget = { projectPath: string; workspaceId?: string }
 
@@ -138,7 +139,7 @@ export class AppLifecycle {
       await deps.commitMessages.close()
       await this.saveExitLayout()
       deps.closeResources()
-      await forceStopTerminalHost(app.getPath('userData'))
+      await forceStopTerminalHost(app.getPath('userData'), appConfigDirectory(app.isPackaged))
       deps.getManager()?.disconnect()
       await deps.getUsageScheduler?.()?.close()
       await deps.getAccounts()?.close()

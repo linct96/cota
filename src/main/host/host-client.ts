@@ -3,11 +3,12 @@ import type { Socket } from 'node:net'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash, randomBytes } from 'node:crypto'
-import { constants, copyFile, lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, normalize } from 'node:path'
-import { tmpdir } from 'node:os'
-import { HOST_PROTOCOL, readMessages, sendMessage } from './host-protocol'
+import { lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { HOST_BUILD_ID, HOST_PROTOCOL, readMessages, sendMessage } from './host-protocol'
 import type { HostMethods } from './host-protocol'
+import { packagedHostPaths } from './host-build'
+import type { HostBuild, HostBuildStore } from './host-build'
 import type { AgentUpdate, TerminalEvent, TerminalHostEvent } from '../../shared/contracts'
 import { MAX_TERMINALS } from '../../shared/contracts'
 import { hostDiagnostics, hostErrorCode } from './host-diagnostics'
@@ -16,7 +17,7 @@ import { hostEndpoint, isWindows, powershell, removeEndpoint } from '../system/p
 import { stopProcessTree } from '../system/process-tree'
 import { macProcessIdentity } from '../system/mac-process-identity'
 import { readProcessSnapshot } from '../system/process-snapshot'
-import { writePrivate } from '../accounts/files'
+import { appConfigDirectory, daemonDataDirectory } from '../app/paths'
 
 type HostRecovery = {
   open: () => Promise<Socket>
@@ -32,6 +33,7 @@ const DEADLINE_TICK_MS = 250
 const DEADLINE_LATE_MS = 100
 
 class HostRequestTimeout extends Error {}
+class HostLaunchUnverified extends Error {}
 
 function startRequestDeadline(timeoutMs: number, expire: () => void): () => void {
   let remaining = timeoutMs
@@ -53,6 +55,10 @@ function startRequestDeadline(timeoutMs: number, expire: () => void): () => void
 export class HostClient {
   private socket: Socket | undefined
   private ready = true
+  private retiring = false
+  private upgrade: ((generation: number) => Promise<number>) | undefined
+  private upgrading: Promise<number> | undefined
+  private hello: unknown
   private stopped = false
   private recovery: HostRecovery | undefined
   private retry: Promise<void> | undefined
@@ -79,9 +85,95 @@ export class HostClient {
     socket: Socket,
     private readonly send: (event: TerminalEvent) => void,
     private readonly sendAgent: (event: AgentUpdate) => void = () => {},
-    readonly pid?: number,
+    private hostPid?: number,
   ) {
     this.bind(socket)
+  }
+
+  get pid(): number | undefined {
+    return this.hostPid
+  }
+
+  get buildId(): string | undefined {
+    const info = this.hello as { buildId?: unknown } | undefined
+    return typeof info?.buildId === 'string' && HOST_BUILD_ID.test(info.buildId)
+      ? info.buildId
+      : undefined
+  }
+
+  get canRetire(): boolean {
+    const info = this.hello as { capabilities?: unknown } | undefined
+    return Array.isArray(info?.capabilities) && info.capabilities.includes('shutdownIfIdle')
+  }
+
+  async authenticate(info: HostInfo, buildId?: string): Promise<void> {
+    const socket = this.socket!
+    this.hello = await this.requestOn(socket, 'hello', [info.token, HOST_PROTOCOL], PROBE_TIMEOUT)
+    if (this.stopped || socket.destroyed) throw new Error('Terminal Host 连接已断开。')
+    if (buildId && this.buildId !== buildId) throw new Error('Terminal Host 构建标识不匹配。')
+  }
+
+  setUpgrade(upgrade: (generation: number) => Promise<number>): void {
+    this.upgrade = upgrade
+  }
+
+  prepareUpgrade(): Promise<number> {
+    if (this.upgrading) return this.upgrading
+    const upgrade = this.upgrade
+    if (!upgrade || !this.canRetire || !this.buildId)
+      return Promise.resolve(this.connectionGeneration)
+    const generation = this.connectionGeneration
+    this.upgrading = Promise.resolve()
+      .then(() => {
+        this.assertConnection(generation)
+        return upgrade(generation)
+      })
+      .finally(() => {
+        this.upgrading = undefined
+      })
+    return this.upgrading
+  }
+
+  async retireIdle(generation: number, replace: () => Promise<void>): Promise<void> {
+    this.assertConnection(generation)
+    const socket = this.socket!
+    this.retiring = true
+    let retired = false
+    try {
+      const result: unknown = await this.requestOn(socket, 'shutdownIfIdle', [], PROBE_TIMEOUT)
+      if (result === false) return
+      if (result !== true) throw new Error('Terminal Host 退出结果未知，未切换版本。')
+      retired = true
+      this.ready = false
+      await replace()
+    } finally {
+      this.retiring = false
+      if (!this.stopped && this.connectionState !== 'connected') {
+        if (retired) this.recovery?.notify('disconnected')
+        else void this.reconnect()
+      }
+    }
+  }
+
+  async adopt(socket: Socket, info: HostInfo, buildId?: string): Promise<void> {
+    // No requests may survive an intentional handover to a different Host identity.
+    if (this.socket) await closeSocket(this.socket)
+    if (this.stopped) {
+      socket.destroy()
+      throw new Error('Terminal Host 客户端已关闭。')
+    }
+    this.ready = false
+    this.hostPid = info.pid
+    this.bind(socket)
+    try {
+      await this.authenticate(info, buildId)
+      this.connectedAt = Date.now()
+      this.recentDrops = 0
+      this.ready = true
+    } catch (error) {
+      await closeSocket(socket)
+      throw error
+    }
   }
 
   enableRecovery(recovery: HostRecovery): void {
@@ -130,7 +222,7 @@ export class HostClient {
       this.attachmentQueue = Promise.resolve()
       const attachments = [...this.attachments]
       this.attachments.clear()
-      if (!wasReady) return
+      if (!wasReady || this.retiring) return
       if (!this.stopped || !this.recovery) this.sendAgent({ type: 'disconnected' })
       if (this.stopped) return
       if (this.recovery) {
@@ -205,7 +297,7 @@ export class HostClient {
   reconnect(): Promise<void> {
     if (this.retry) return this.retry
     const recovery = this.recovery
-    if (this.stopped || !recovery) return Promise.resolve()
+    if (this.stopped || this.retiring || !recovery) return Promise.resolve()
     const previous = this.socket
     if (this.ready) {
       if (!previous?.destroyed) return Promise.resolve()
@@ -227,7 +319,12 @@ export class HostClient {
             }
             const updates = new Map<string, AgentUpdate>()
             this.bind(socket, updates)
-            await this.requestOn(socket, 'hello', [recovery.token, HOST_PROTOCOL], PROBE_TIMEOUT)
+            this.hello = await this.requestOn(
+              socket,
+              'hello',
+              [recovery.token, HOST_PROTOCOL],
+              PROBE_TIMEOUT,
+            )
             const sessions = await this.requestOn(socket, 'list', [true], PROBE_TIMEOUT)
             if (stopped() || socket.destroyed) throw new Error('Terminal Host 连接已断开。')
             this.ready = true
@@ -270,7 +367,7 @@ export class HostClient {
 
   async resume(): Promise<void> {
     this.log('resume')
-    if (this.stopped || !this.recovery) return
+    if (this.stopped || this.retiring || !this.recovery) return
     const socket = this.socket
     if (!this.ready || !socket || socket.destroyed) return this.reconnect()
     const epoch = this.resumeProbeEpoch
@@ -295,6 +392,23 @@ export class HostClient {
   }
 
   request<TMethod extends keyof HostMethods>(
+    method: TMethod,
+    args: HostMethods[TMethod]['args'],
+  ): Promise<HostMethods[TMethod]['value']> {
+    if (method === 'create' && this.upgrade && this.canRetire && this.buildId)
+      return this.requestAfterUpgrade(method, args)
+    return this.requestReady(method, args)
+  }
+
+  private async requestAfterUpgrade<TMethod extends keyof HostMethods>(
+    method: TMethod,
+    args: HostMethods[TMethod]['args'],
+  ): Promise<HostMethods[TMethod]['value']> {
+    this.assertConnection(await this.prepareUpgrade())
+    return this.requestReady(method, args)
+  }
+
+  private requestReady<TMethod extends keyof HostMethods>(
     method: TMethod,
     args: HostMethods[TMethod]['args'],
   ): Promise<HostMethods[TMethod]['value']> {
@@ -323,6 +437,7 @@ export class HostClient {
     method: TMethod,
     args: HostMethods[TMethod]['args'],
   ): Promise<HostMethods[TMethod]['value']> {
+    if (this.upgrading) await this.upgrading
     if (this.connectionState !== 'connected') await this.reconnect()
     const generation = this.connectionGeneration
     try {
@@ -410,14 +525,30 @@ interface HostInfo {
   pid: number
   token: string
   version: number
-  directory?: string
+  directory: string
   started?: string
+  buildId?: string
 }
 
-export function hostDirectory(userData: string): string {
-  if (isWindows) return join(userData, 'terminal-host')
-  const hash = createHash('sha256').update(userData).digest('hex').slice(0, 16)
-  return join(tmpdir(), `cota-${process.getuid!()}-${hash}`)
+function hostProfileId(userData: string): string {
+  return createHash('sha256').update(userData).digest('hex').slice(0, 16)
+}
+
+function configHostDirectory(userData: string, configDirectory: string): string {
+  return join(configDirectory, 'daemon', hostProfileId(userData))
+}
+
+function hostSocketPathFits(directory: string): boolean {
+  // macOS sun_path has 104 bytes including the terminator; agent.sock is the longer filename.
+  return isWindows || Buffer.byteLength(hostEndpoint(directory, 'agent')) < 104
+}
+
+export function hostDirectory(
+  userData: string,
+  configDirectory = appConfigDirectory(true),
+): string {
+  const preferred = daemonDataDirectory(userData)
+  return hostSocketPathFits(preferred) ? preferred : configHostDirectory(userData, configDirectory)
 }
 
 async function openHostSocket(endpoint: string): Promise<Socket> {
@@ -441,19 +572,29 @@ async function openHostSocket(endpoint: string): Promise<Socket> {
   return socket
 }
 
+async function closeSocket(socket: Socket): Promise<void> {
+  if (socket.closed) return
+  await new Promise<void>((resolve) => {
+    socket.once('close', resolve)
+    socket.destroy()
+  })
+}
+
 async function openClient(
   directory: string,
   info: HostInfo,
   send: (event: TerminalEvent) => void,
   sendAgent: (event: AgentUpdate) => void,
+  buildId?: string,
 ): Promise<HostClient> {
   const socket = await openHostSocket(hostEndpoint(directory, 'host'))
   const client = new HostClient(socket, send, sendAgent, info.pid)
   try {
-    await client.request('hello', [info.token, HOST_PROTOCOL])
+    await client.authenticate(info, buildId)
     return client
   } catch (error) {
     client.disconnect()
+    await closeSocket(socket)
     throw error
   }
 }
@@ -487,6 +628,21 @@ async function privateHostDirectory(directory: string): Promise<void> {
   }
 }
 
+async function privateHostEndpointDirectory(
+  directory: string,
+  configDirectory: string,
+): Promise<void> {
+  if (!hostSocketPathFits(directory))
+    throw new Error(
+      'Terminal Host 的 Unix socket 路径过长；请将应用资料目录或配置目录移到更短的路径。',
+    )
+  if (!isWindows && dirname(directory) === join(configDirectory, 'daemon')) {
+    await privateHostDirectory(configDirectory)
+    await privateHostDirectory(dirname(directory))
+  }
+  await privateHostDirectory(directory)
+}
+
 async function readHostInfo(file: string): Promise<HostInfo | undefined> {
   try {
     const fileStat = await lstat(file)
@@ -502,8 +658,10 @@ async function readHostInfo(file: string): Promise<HostInfo | undefined> {
       value.pid < 1 ||
       typeof value.token !== 'string' ||
       !/^[a-f0-9]{64}$/.test(value.token) ||
-      (value.directory !== undefined &&
-        (typeof value.directory !== 'string' || value.directory.includes('\0'))) ||
+      (value.buildId !== undefined &&
+        (typeof value.buildId !== 'string' || !HOST_BUILD_ID.test(value.buildId))) ||
+      typeof value.directory !== 'string' ||
+      value.directory.includes('\0') ||
       (value.started !== undefined &&
         (typeof value.started !== 'string' || !value.started || value.started.length > 64))
     )
@@ -520,42 +678,30 @@ async function removeHostInfo(file: string): Promise<void> {
   })
 }
 
-async function hostRuntime(userData: string) {
-  const fallback = hostDirectory(userData)
-  // Keep POSIX socket paths short, but don't let temp cleanup remove live Host credentials.
-  const metadataDirectory = join(userData, 'terminal-host')
-  await privateHostDirectory(metadataDirectory)
-  const file = join(metadataDirectory, 'runtime.json')
-  let info = await readHostInfo(file)
-  const directory = info?.directory ?? fallback
-  if (
-    directory !== fallback &&
-    (isWindows ||
-      !isAbsolute(directory) ||
-      normalize(directory) !== directory ||
-      basename(directory) !== basename(fallback))
-  )
-    throw new Error('Terminal Host 端点目录无效。')
-  if (metadataDirectory !== directory) await privateHostDirectory(directory)
-  if (metadataDirectory !== directory) {
-    const legacy = join(directory, 'runtime.json')
-    const previous = await readHostInfo(legacy)
-    if (previous) {
-      if (!info) {
-        // The profile and temp directory can be on different filesystems.
-        await copyFile(legacy, file, constants.COPYFILE_EXCL)
-        info = previous
-      } else if (
-        info.pid !== previous.pid ||
-        info.token !== previous.token ||
-        info.version !== previous.version
-      ) {
-        throw new Error('Terminal Host 元数据冲突，未终止或替换后台进程。')
-      }
-      await removeHostInfo(legacy)
+async function hostRuntime(userData: string, configDirectory: string) {
+  const data = daemonDataDirectory(userData)
+  const preferred = hostDirectory(userData, configDirectory)
+  await privateHostDirectory(data)
+  const file = join(data, 'runtime.json')
+  const info = await readHostInfo(file)
+  const directory = info?.directory ?? preferred
+  if (directory !== data) {
+    if (isWindows || directory !== configHostDirectory(userData, configDirectory))
+      throw new Error('Terminal Host 端点目录无效。')
+    if (info) await privateHostEndpointDirectory(directory, configDirectory)
+  }
+  return { directory, preferred, file, info }
+}
+
+async function assertNoHostEndpoints(directory: string): Promise<void> {
+  for (const name of ['host', 'agent'] as const) {
+    try {
+      await lstat(join(directory, `${name}.sock`))
+      throw new Error('Terminal Host 端点存在但缺少元数据；不会覆盖未知的会话。')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
   }
-  return { directory, file, info }
 }
 
 async function hostStarted(pid: number): Promise<string | undefined> {
@@ -592,36 +738,18 @@ async function assertInactiveHostEndpoints(directory: string): Promise<void> {
   }
 }
 
-async function rememberHostIdentity(
-  file: string,
-  directory: string,
-  info: HostInfo,
-): Promise<void> {
-  if (info.started && info.directory) return
-  const started = info.started ?? (await hostStarted(info.pid))
-  if (!started) return
-  const current = await readHostInfo(file)
-  if (current?.pid === info.pid && current.token === info.token && current.version === info.version)
-    await writePrivate(file, JSON.stringify({ ...info, directory, started }))
-}
-
 // A failed tree cleanup may have orphaned children; a dead root alone cannot prove success.
 const incompleteHostCleanup = new Set<string>()
 
-export async function forceStopTerminalHost(userData: string): Promise<void> {
-  const { directory, file, info } = await hostRuntime(userData)
+export async function forceStopTerminalHost(
+  userData: string,
+  configDirectory = appConfigDirectory(true),
+): Promise<void> {
+  const { directory, file, info } = await hostRuntime(userData, configDirectory)
   if (!info) {
     if (incompleteHostCleanup.has(directory))
       throw new Error('后台任务曾清理失败，无法确认残留进程已结束；应用暂未关闭。')
-    if (!isWindows)
-      for (const name of ['host', 'agent'] as const) {
-        try {
-          await lstat(hostEndpoint(directory, name))
-          throw new Error('Terminal Host 缺少元数据，无法安全确认后台进程；应用暂未关闭。')
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        }
-      }
+    if (!isWindows) await assertNoHostEndpoints(directory)
     return
   }
   if (info.pid <= 1 || info.pid === process.pid) throw new Error('Terminal Host 进程标识无效。')
@@ -650,15 +778,21 @@ export async function forceStopTerminalHost(userData: string): Promise<void> {
       : await promisify(execFile)('/bin/ps', ['-p', String(info.pid), '-o', 'command='], {
           timeout: 2000,
         })
-    const script = join(__dirname, 'host.js')
+    const executable = info.buildId
+      ? packagedHostPaths(userData, info.buildId)
+      : {
+          command: process.execPath,
+          entry: join(__dirname, 'host.js'),
+        }
+    const { command, entry: script } = executable
     const commands = isWindows
       ? [
-          `${process.execPath} ${script}`,
-          `"${process.execPath}" ${script}`,
-          `${process.execPath} "${script}"`,
-          `"${process.execPath}" "${script}"`,
-        ].map((command) => command.toLowerCase())
-      : [`${process.execPath} ${script}`]
+          `${command} ${script}`,
+          `"${command}" ${script}`,
+          `${command} "${script}"`,
+          `"${command}" "${script}"`,
+        ].map((value) => value.toLowerCase())
+      : [`${command} ${script}`]
     if (!commands.includes(isWindows ? stdout.trim().toLowerCase() : stdout.trim()))
       throw new Error('Terminal Host 进程身份不匹配，未终止未知进程；应用暂未关闭。')
     if (info.started && !(await hostRunning(info)))
@@ -676,16 +810,112 @@ export async function forceStopTerminalHost(userData: string): Promise<void> {
   await removeHostInfo(file)
 }
 
+async function clearDeadHost(directory: string, file: string, info: HostInfo): Promise<void> {
+  if (incompleteHostCleanup.has(directory))
+    throw new Error('后台任务曾清理失败，无法确认残留进程已结束；未重建会话。')
+  if (info.started) await assertInactiveHostEndpoints(directory)
+  const current = await readHostInfo(file)
+  if (current?.pid !== info.pid || current.token !== info.token)
+    throw new Error('Terminal Host 已变化，未切换版本。')
+  await removeEndpoint(hostEndpoint(directory, 'host'))
+  await removeEndpoint(hostEndpoint(directory, 'agent'))
+  await removeHostInfo(file)
+}
+
+async function waitForHostExit(info: HostInfo): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (!(await hostRunning(info))) return
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  throw new Error('Terminal Host 未确认退出，未切换版本。')
+}
+
+async function launchHost(
+  userData: string,
+  configDirectory: string,
+  directory: string,
+  file: string,
+  build: HostBuild | undefined,
+  connectInstance: (info: HostInfo, buildId?: string) => Promise<HostClient>,
+): Promise<{ client: HostClient; info: HostInfo }> {
+  if (!isWindows) await privateHostEndpointDirectory(directory, configDirectory)
+  await assertNoHostEndpoints(directory)
+  const token = randomBytes(32).toString('hex')
+  const child = spawn(
+    build?.command ?? process.execPath,
+    [build?.entry ?? join(__dirname, 'host.js')],
+    {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+        COTA_HOST_DIRECTORY: directory,
+        COTA_HOST_TOKEN: token,
+        COTA_HOST_LOG_FILE: join(daemonDataDirectory(userData), 'server.log'),
+        COTA_HOST_BUILD_ID: build?.id,
+      },
+    },
+  )
+  await new Promise<void>((resolve, reject) => {
+    child.once('spawn', resolve)
+    child.once('error', reject)
+  })
+  child.unref()
+  const info: HostInfo = {
+    pid: child.pid!,
+    token,
+    version: HOST_PROTOCOL,
+    directory,
+    buildId: build?.id,
+  }
+  let published = false
+  try {
+    info.started = await hostStarted(info.pid)
+    if (!info.started) throw new Error('无法确认新 Terminal Host 的启动身份。')
+    await writeFile(file, JSON.stringify(info), { mode: 0o600, flag: 'wx' })
+    published = true
+    for (let attempt = 0; attempt < 50; attempt++) {
+      try {
+        return { client: await connectInstance(info, build?.id), info }
+      } catch (error) {
+        if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code || ''))
+          throw error
+        if (child.exitCode !== null || child.signalCode !== null) break
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+    }
+    throw new Error('Terminal Host 启动失败；未重建已有会话。')
+  } catch (error) {
+    try {
+      // This child has never been admitted by this client. Do not stop a peer or an incumbent.
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+      await waitForHostExit(info)
+      if (published) await clearDeadHost(directory, file, info)
+      else await assertInactiveHostEndpoints(directory)
+    } catch (cause) {
+      throw new HostLaunchUnverified('无法确认启动失败的 Terminal Host 已退出；未切换版本。', {
+        cause,
+      })
+    }
+    throw error
+  }
+}
+
 export async function connectTerminalHost(
   userData: string,
   send: (event: TerminalEvent) => void,
   sendAgent: (event: AgentUpdate) => void = () => {},
   notify?: (event: TerminalHostEvent) => void,
+  builds?: HostBuildStore,
+  configDirectory = appConfigDirectory(true),
 ): Promise<HostClient> {
-  const { directory, file, info } = await hostRuntime(userData)
-  const log = hostDiagnostics(join(userData, 'terminal-host', 'client.log'))
+  const { directory, preferred, file, info } = await hostRuntime(userData, configDirectory)
+  const log = hostDiagnostics(join(daemonDataDirectory(userData), 'client.log'))
   const enableRecovery = (client: HostClient, expected: HostInfo) => {
-    if (!notify) return client
+    if (!notify) return
+    const endpointDirectory = expected.directory
     client.enableRecovery({
       token: expected.token,
       log,
@@ -697,29 +927,113 @@ export async function connectTerminalHost(
           current.pid !== expected.pid ||
           current.token !== expected.token ||
           current.version !== expected.version ||
-          (current.directory ?? directory) !== directory ||
+          current.directory !== endpointDirectory ||
           !(await hostRunning({ ...expected, started: expected.started ?? current.started }))
         )
           throw Object.assign(new Error('原 Terminal Host 身份无法确认。'), {
             code: 'HOST_IDENTITY',
           })
-        // Do not call the startup path here: it can remove endpoints and spawn a replacement.
-        return openHostSocket(hostEndpoint(directory, 'host'))
+        // Reconnection never starts a replacement or changes Host identity.
+        return openHostSocket(hostEndpoint(endpointDirectory, 'host'))
       },
     })
-    return client
   }
+  let failedBuild: string | undefined
+  const start = async (
+    candidate: HostBuild | undefined,
+    previous: HostBuild | undefined,
+    client?: HostClient,
+  ) => {
+    const connectInstance = async (instance: HostInfo, buildId?: string) => {
+      if (!client) return openClient(preferred, instance, send, sendAgent, buildId)
+      await client.adopt(await openHostSocket(hostEndpoint(preferred, 'host')), instance, buildId)
+      return client
+    }
+    let selected = candidate
+    const launch = (build: HostBuild | undefined) =>
+      launchHost(userData, configDirectory, preferred, file, build, connectInstance)
+    let running: Awaited<ReturnType<typeof launchHost>>
+    try {
+      running = await launch(selected)
+    } catch (error) {
+      if (
+        error instanceof HostLaunchUnverified ||
+        !selected ||
+        !previous ||
+        selected.id === previous.id ||
+        (await readHostInfo(file))
+      )
+        throw error
+      failedBuild = selected.id
+      log('build-fallback', { buildId: selected.id, code: hostErrorCode(error) })
+      selected = previous
+      running = await launch(selected)
+    }
+    if (selected) {
+      await builds
+        ?.remember(selected, selected.id === candidate?.id ? previous : candidate)
+        .catch((error) => console.warn('无法保存 Terminal Host 构建记录。', error))
+    }
+    return running
+  }
+  const configure = (client: HostClient, initial: HostInfo) => {
+    let active = initial
+    enableRecovery(client, active)
+    if (!builds) return
+    client.setUpgrade(async (generation) => {
+      if (!active.started) return generation
+      let next: HostBuild
+      let previous: HostBuild | undefined
+      try {
+        const id = await builds.currentId()
+        if ((id === client.buildId && active.directory === preferred) || id === failedBuild)
+          return generation
+        // Avoid copying while the old Host already reports retained panes. This is not a safety check.
+        if ((await client.request('list', [true])).length) return generation
+        if (active.directory !== preferred) {
+          await privateHostEndpointDirectory(preferred, configDirectory)
+          await assertNoHostEndpoints(preferred)
+        }
+        next = await builds.prepare()
+        previous = (await builds.existing(active.buildId)) ?? (await builds.lastGood())
+      } catch (error) {
+        log('build-prepare-failed', { code: hostErrorCode(error) })
+        return generation
+      }
+      let result = generation
+      await client.retireIdle(generation, async () => {
+        await waitForHostExit(active)
+        await clearDeadHost(active.directory, file, active)
+        const running = await start(next, previous, client)
+        active = running.info
+        enableRecovery(client, active)
+        result = client.connectionGeneration
+      })
+      return result
+    })
+  }
+
   if (info) {
     if (info.version === HOST_PROTOCOL) {
+      let client: HostClient | undefined
       try {
-        const client = await openClient(directory, info, send, sendAgent)
-        await rememberHostIdentity(file, directory, info).catch((error) =>
-          console.warn('无法更新 Terminal Host 重连元数据。', error),
-        )
-        return enableRecovery(client, info)
+        client = await openClient(directory, info, send, sendAgent, info.buildId)
       } catch (error) {
         if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code || ''))
           throw error
+      }
+      if (client) {
+        configure(client, info)
+        try {
+          await client.prepareUpgrade()
+        } catch (error) {
+          if (client.connectionState === 'disconnected') {
+            client.disconnect()
+            throw error
+          }
+          log('build-upgrade-deferred', { code: hostErrorCode(error) })
+        }
+        return client
       }
     }
     if (await hostRunning(info))
@@ -728,61 +1042,17 @@ export async function connectTerminalHost(
           ? 'Terminal Host 协议版本不兼容，请先结束旧会话。'
           : 'Terminal Host 仍在运行但暂不可连接；请稍后重试，不会重建或终止已有会话。',
       )
-    if (incompleteHostCleanup.has(directory))
-      throw new Error('后台任务曾清理失败，无法确认残留进程已结束；未重建会话。')
-    if (info.started) await assertInactiveHostEndpoints(directory)
-    await unlink(join(directory, 'host.sock')).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    await unlink(join(directory, 'agent.sock')).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    await unlink(file)
+    await clearDeadHost(directory, file, info)
   }
-  for (const endpoint of ['host.sock', 'agent.sock']) {
-    try {
-      await lstat(join(directory, endpoint))
-      throw new Error('Terminal Host 端点存在但缺少元数据；不会覆盖未知的会话。')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-  }
-  const token = randomBytes(32).toString('hex')
-  // shortcut: uses the current Electron runtime; signed stable Helper packaging is required before cross-update survival.
-  const child = spawn(process.execPath, [join(__dirname, 'host.js')], {
-    detached: true,
-    windowsHide: true,
-    stdio: 'ignore',
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '1',
-      COTA_HOST_DIRECTORY: directory,
-      COTA_HOST_TOKEN: token,
-      COTA_HOST_LOG_FILE: join(userData, 'terminal-host', 'server.log'),
-    },
-  })
-  await new Promise<void>((resolve, reject) => {
-    child.once('spawn', resolve)
-    child.once('error', reject)
-  })
-  child.unref()
-  const spawned: HostInfo = { pid: child.pid!, token, version: HOST_PROTOCOL, directory }
-  try {
-    spawned.started = await hostStarted(spawned.pid)
-    if (!spawned.started) throw new Error('无法确认新 Terminal Host 的启动身份。')
-    await writeFile(file, JSON.stringify(spawned), { mode: 0o600, flag: 'wx' })
-  } catch (error) {
-    child.kill('SIGTERM')
-    throw error
-  }
-  for (let attempt = 0; attempt < 50; attempt++) {
-    try {
-      return enableRecovery(await openClient(directory, spawned, send, sendAgent), spawned)
-    } catch (error) {
-      if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code || ''))
-        throw error
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-  }
-  throw new Error('Terminal Host 启动失败；未重建已有会话。')
+  const previous = builds ? await builds.lastGood() : undefined
+  const candidate = builds
+    ? await builds.prepare().catch((error) => {
+        if (!previous) throw error
+        log('build-prepare-failed', { code: hostErrorCode(error) })
+        return previous
+      })
+    : undefined
+  const running = await start(candidate, previous)
+  configure(running.client, running.info)
+  return running.client
 }

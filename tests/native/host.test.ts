@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { Terminal } from '@xterm/headless'
 import { expect, it, vi } from 'vitest'
-import { HostClient } from '../../src/main/host/host-client'
+import { HostClient, connectTerminalHost, hostDirectory } from '../../src/main/host/host-client'
+import { packagedHostBuilds } from '../../src/main/host/host-build'
 import { HOST_PROTOCOL } from '../../src/main/host/host-protocol'
 import { hostEndpoint, isWindows, powershell } from '../../src/main/system/platform'
 import { stopProcessTree } from '../../src/main/system/process-tree'
@@ -336,3 +337,173 @@ child.once('spawn', () => { console.log(child.pid); child.unref() })
   await expect.poll(() => alive(pid), poll).toBe(false)
   expect(alive(shellPid)).toBe(false)
 }, 185_000)
+
+it.runIf(packaged).for(isWindows ? [false] : [false, true])(
+  'preserves existing PTYs and upgrades after panes close (short-path fallback: %s)',
+  { timeout: 185_000 },
+  async (fallback, { onTestFinished }) => {
+    // The fallback case needs a short fake home, independently of the runner's TMPDIR.
+    const temporary = await realpath(await mkdtemp(join(fallback ? '/tmp' : tmpdir(), 'chu-')))
+    const profile = fallback ? join(temporary, 'long-profile-'.repeat(6)) : temporary
+    const configDirectory = join(temporary, '.cota')
+    const runtime = hostDirectory(profile, configDirectory)
+    const bundle = join(
+      root,
+      isWindows ? 'release/win-unpacked' : 'release/mac-arm64/Cota.app/Contents',
+    )
+    const executable = join(bundle, isWindows ? 'Cota.exe' : 'MacOS/Cota')
+    const archive = join(bundle, isWindows ? 'resources/app.asar' : 'Resources/app.asar')
+    const sourceCopy = join(temporary, 'source.app')
+    const before = isWindows
+      ? packagedHostBuilds(profile, archive, executable, 'fixture-before')
+      : packagedHostBuilds(
+          profile,
+          join(sourceCopy, 'Contents/Resources/app.asar'),
+          join(sourceCopy, 'Contents/MacOS/Cota'),
+          'fixture-before',
+        )
+    const after = packagedHostBuilds(profile, archive, executable, 'fixture-after')
+    const clients: HostClient[] = []
+    onTestFinished(async () => {
+      for (const client of clients) client.disconnect()
+      try {
+        const file = join(profile, 'daemon', 'runtime.json')
+        const raw = await readFile(file, 'utf8').catch(() => undefined)
+        const pid = raw && (JSON.parse(raw).pid as number)
+        if (pid && alive(pid)) {
+          const client = await connectTerminalHost(
+            profile,
+            () => {},
+            undefined,
+            undefined,
+            undefined,
+            configDirectory,
+          )
+          try {
+            await client.request('shutdown', [])
+            await expect.poll(() => alive(pid), poll).toBe(false)
+          } finally {
+            client.disconnect()
+          }
+        }
+      } finally {
+        vi.unstubAllEnvs()
+        await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      }
+    }, 90_000)
+    vi.stubEnv('HOME', profile)
+    vi.stubEnv('USERPROFILE', profile)
+    vi.stubEnv('XDG_CONFIG_HOME', join(profile, 'config'))
+    vi.stubEnv('XDG_DATA_HOME', join(profile, 'data'))
+    if (!isWindows) await run('/bin/cp', ['-cRP', dirname(bundle), sourceCopy])
+    const first = await connectTerminalHost(
+      profile,
+      () => {},
+      undefined,
+      undefined,
+      before,
+      configDirectory,
+    )
+    clients.push(first)
+    const firstPid = first.pid!
+    expect(first.buildId).toBe(await before.currentId())
+    const daemon = join(profile, 'daemon')
+    const record = JSON.parse(await readFile(join(daemon, 'runtime.json'), 'utf8')) as unknown
+    expect(record).toMatchObject({ pid: firstPid, directory: runtime, buildId: first.buildId })
+    expect(await readFile(join(daemon, 'builds', 'last-good'), 'utf8')).toBe(first.buildId)
+    if (isWindows) expect((await before.prepare()).command).toMatch(/Cota-Terminal-Host\.exe$/)
+    else {
+      if (fallback) expect(dirname(runtime)).toBe(join(configDirectory, 'daemon'))
+      else expect(runtime).toBe(join(profile, 'daemon'))
+      for (const name of ['host', 'agent'] as const)
+        expect((await stat(hostEndpoint(runtime, name))).isSocket()).toBe(true)
+      await rename(sourceCopy, join(temporary, 'replaced.app'))
+    }
+    const terminal = () => ({
+      id: randomUUID(),
+      workspaceId: randomUUID(),
+      projectPath: profile,
+      cwd: profile,
+      workspaceKind: 'local' as const,
+      cols: 80,
+      rows: 24,
+    })
+    const options = terminal()
+    const settings = {
+      shellPath: isWindows ? null : '/bin/bash',
+      scrollback: 1000,
+      quickCommands: [],
+    }
+    await first.request('create', [options, settings])
+    await first.request('write', [
+      options.id,
+      isWindows
+        ? "[Console]::WriteLine('UPGRADE_'+'SCROLLBACK')\r"
+        : "printf 'UPGRADE_%s\\n' SCROLLBACK\r",
+    ])
+    await expect
+      .poll(
+        async () =>
+          (await first.request('attach', [{ ...options, attachmentId: randomUUID() }])).snapshot,
+        poll,
+      )
+      .toContain('UPGRADE_SCROLLBACK')
+    const shellPid = (await first.request('processRoots', []))[0].pid
+    first.disconnect()
+
+    const broken = {
+      ...after,
+      prepare: async () => {
+        const build = await after.prepare()
+        return { ...build, entry: join(profile, 'missing-host.js') }
+      },
+    }
+    const updated = await connectTerminalHost(
+      profile,
+      () => {},
+      undefined,
+      undefined,
+      broken,
+      configDirectory,
+    )
+    clients.push(updated)
+    expect(updated.pid).toBe(firstPid)
+    expect((await updated.request('processRoots', []))[0].pid).toBe(shellPid)
+    await updated.request('write', [options.id, 'exit\r'])
+    await expect.poll(async () => (await updated.request('list', []))[0]?.exited, poll).toBe(true)
+    const secondOptions = terminal()
+    await updated.request('create', [secondOptions, settings])
+    expect(updated.pid).toBe(firstPid)
+    const restored = await updated.request('attach', [{ ...options, attachmentId: randomUUID() }])
+    expect(restored).toMatchObject({
+      exited: true,
+      snapshot: expect.stringContaining('UPGRADE_SCROLLBACK'),
+    })
+    await updated.request('close', [options.id])
+    await updated.request('close', [secondOptions.id])
+
+    const rolledBack = terminal()
+    await updated.request('create', [rolledBack, settings])
+    expect(updated.buildId).toBe(await before.currentId())
+    expect(updated.pid).not.toBe(firstPid)
+    expect(alive(firstPid)).toBe(false)
+    expect((await updated.request('list', [])).map(({ id }) => id)).toEqual([rolledBack.id])
+    await updated.request('close', [rolledBack.id])
+    const fallbackPid = updated.pid!
+    updated.disconnect()
+
+    const empty = await connectTerminalHost(
+      profile,
+      () => {},
+      undefined,
+      undefined,
+      after,
+      configDirectory,
+    )
+    clients.push(empty)
+    expect(empty.buildId).toBe(await after.currentId())
+    expect(empty.pid).not.toBe(fallbackPid)
+    expect(alive(fallbackPid)).toBe(false)
+    expect(await empty.request('list', [])).toEqual([])
+  },
+)

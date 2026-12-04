@@ -16,6 +16,9 @@ import type { HostAgentCliCache } from '../../shared/agent-cli'
 
 export const HOST_PROTOCOL = 1
 
+export type HostHello = { buildId?: string; capabilities?: string[] }
+export const HOST_BUILD_ID = /^[a-f0-9]{64}$/
+
 export type HostTerminalPreferences = Pick<
   Preferences,
   'shellPath' | 'scrollback' | 'quickCommands'
@@ -26,7 +29,8 @@ export interface ResolvedTerminalAttach extends AttachTerminal, TerminalBinding 
 export const MAX_FRAME = 64 * 1024 * 1024
 
 export interface HostMethods {
-  hello: { args: [token: string, version: number]; value: void }
+  // The original protocol-1 Host replies without a value.
+  hello: { args: [token: string, version: number]; value: HostHello | undefined }
   list: { args: [includeCreating?: boolean]; value: TerminalSession[] }
   processRoots: { args: []; value: TerminalProcessRoot[] }
   create: { args: [ResolvedTerminalCreate, HostTerminalPreferences]; value: void }
@@ -44,6 +48,7 @@ export interface HostMethods {
   closeWorkspace: { args: [WorkspaceTarget]; value: void }
   hasLive: { args: []; value: boolean }
   shutdown: { args: []; value: void }
+  shutdownIfIdle: { args: []; value: boolean }
 }
 
 export type HostMessage =

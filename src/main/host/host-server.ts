@@ -16,6 +16,7 @@ export async function startHost(
   token: string,
   onStopped = () => {},
   log: HostDiagnostic = () => {},
+  buildId?: string,
 ) {
   const send = (socket: Socket, message: HostMessage) => {
     const queuedBytes = socket.writableLength
@@ -128,6 +129,8 @@ export async function startHost(
           return manager.hasLive()
         case 'shutdown':
           return manager.shutdown()
+        case 'shutdownIfIdle':
+          return authenticatedClients.size === 1 && manager.shutdownIfIdle()
         default:
           throw new Error('未知的终端 Host 操作。')
       }
@@ -145,6 +148,7 @@ export async function startHost(
         }
         const request = message
         void (async () => {
+          let retire = false
           try {
             let value: unknown
             if (!authenticated) {
@@ -162,9 +166,14 @@ export async function startHost(
               authenticated = true
               authenticatedClients.add(socket)
               clearTimeout(authTimer)
-            } else value = await dispatch(request.method, request.args)
+              value = { buildId, capabilities: ['shutdownIfIdle'] }
+            } else {
+              value = await dispatch(request.method, request.args)
+              retire =
+                request.method === 'shutdown' ||
+                (request.method === 'shutdownIfIdle' && value === true)
+            }
             send(socket, { type: 'response', id: request.id, ok: true, value })
-            if (request.method === 'shutdown') void stop()
           } catch (error) {
             if (
               request.method === 'attach' &&
@@ -187,6 +196,8 @@ export async function startHost(
             } catch {
               socket.destroy()
             }
+          } finally {
+            if (retire) void stop()
           }
         })()
       },

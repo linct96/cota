@@ -2,7 +2,6 @@ import { app, dialog, nativeTheme, powerMonitor, systemPreferences } from 'elect
 import type { BrowserWindow } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { ConfigStore } from './settings/config-store'
 import { AccountService } from './accounts/service'
@@ -31,6 +30,7 @@ import { AgentCliCacheStore } from './agents/cli/cache'
 import { AgentCliManagement } from './agents/cli/management'
 import { AgentCliInstallTerminals } from './agents/cli/install-terminal'
 import { connectTerminalHost } from './host/host-client'
+import { packagedHostBuilds } from './host/host-build'
 import type { HostClient } from './host/host-client'
 import { registerTerminalIPC } from './terminal/ipc'
 import { registerSettingsIPC } from './settings/ipc'
@@ -40,7 +40,7 @@ import { createAppWindow } from './app/window'
 import { installMenu } from './app/menu'
 import { createAppTray } from './app/tray'
 import { createIPC } from './app/ipc'
-import { appPaths } from './app/paths'
+import { appConfigDirectory, appPaths } from './app/paths'
 
 let window: BrowserWindow | undefined
 let appTray: { dispose: () => void } | undefined
@@ -91,7 +91,7 @@ const devURL = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
 const rendererURL = URL.parse(devURL || pathToFileURL(rendererFile).href)?.href.split('#')[0]
 const { handle, trusted } = createIPC(getWindow, rendererURL, lifecycle)
 
-const configDirectory = join(homedir(), app.isPackaged ? '.cota' : '.cota-dev')
+const configDirectory = appConfigDirectory(app.isPackaged)
 mkdirSync(configDirectory, { recursive: true, mode: 0o700 })
 if (!app.isPackaged) {
   const userData = join(app.getPath('appData'), appName)
@@ -208,6 +208,15 @@ if (!app.requestSingleInstanceLock()) {
             renderer.send('agent:event', event)
           },
           (event) => renderer.send('terminal:host-event', event),
+          app.isPackaged
+            ? packagedHostBuilds(
+                userData,
+                app.getAppPath(),
+                process.execPath,
+                process.versions.electron,
+              )
+            : undefined,
+          configDirectory,
         )
       } catch (error) {
         // Keep the recovery window available without reusing or stopping an incompatible Host.
