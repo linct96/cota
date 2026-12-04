@@ -57,7 +57,7 @@ export function ProjectGroupNameDialog({
   const [saveError, setSaveError] = useState<string>()
   const form = useForm({
     defaultValues: { name: '' },
-    validationLogic: revalidateLogic({ mode: 'blur' }),
+    validationLogic: revalidateLogic({ mode: 'change' }),
     validators: { onDynamic: nameFormSchema },
     onSubmit: async ({ value }) => {
       if (!dialog.open || !target) return

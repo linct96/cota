@@ -462,28 +462,20 @@ export function OpenWithSettings() {
               </p>
             )}
 
-            <form.Subscribe selector={(state) => state.canSubmit}>
-              {(canSubmit) => (
-                <DialogFooter className="open-with-dialog-footer">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="open-with-dialog-cancel"
-                    disabled={dialogPending}
-                    onClick={() => setDialogOpen(false)}
-                  >
-                    取消
-                  </Button>
-                  <Button
-                    type="submit"
-                    className="open-with-dialog-save"
-                    disabled={!canSubmit || dialogPending}
-                  >
-                    {dialogMode === 'add' ? '添加' : '保存'}
-                  </Button>
-                </DialogFooter>
-              )}
-            </form.Subscribe>
+            <DialogFooter className="open-with-dialog-footer">
+              <Button
+                type="button"
+                variant="outline"
+                className="open-with-dialog-cancel"
+                disabled={dialogPending}
+                onClick={() => setDialogOpen(false)}
+              >
+                取消
+              </Button>
+              <Button type="submit" className="open-with-dialog-save" disabled={dialogPending}>
+                {dialogMode === 'add' ? '添加' : '保存'}
+              </Button>
+            </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>

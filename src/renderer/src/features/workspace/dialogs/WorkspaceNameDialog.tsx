@@ -56,7 +56,7 @@ export function WorkspaceNameDialog({
   const [checkingWorktree, setCheckingWorktree] = useState(false)
   const workspaceForm = useForm({
     defaultValues: { name: workspaceDialog?.name || '' },
-    validationLogic: revalidateLogic({ mode: 'blur' }),
+    validationLogic: revalidateLogic({ mode: 'change' }),
     validators: { onDynamic: workspaceFormSchema },
     onSubmit: async ({ value }) => {
       if (

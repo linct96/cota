@@ -514,8 +514,8 @@ export function AddAccountDialog({
               <AlertDescription className="account-add-error-message">{error}</AlertDescription>
             </Alert>
           )}
-          <form.Subscribe selector={(state) => [state.canSubmit, state.isSubmitting] as const}>
-            {([canSubmit, submitting]) => (
+          <form.Subscribe selector={(state) => state.isSubmitting}>
+            {(submitting) => (
               <DialogFooter className="account-add-footer">
                 {authorizing && progress.stage === 'waiting' && (
                   <Button
@@ -542,10 +542,7 @@ export function AddAccountDialog({
                   className="account-add-submit"
                   type="submit"
                   disabled={
-                    !canSubmit ||
-                    submitting ||
-                    pending ||
-                    (method === 'browser' && oauthActive(progress))
+                    submitting || pending || (method === 'browser' && oauthActive(progress))
                   }
                   title={
                     method === 'browser' && oauthActive(progress) && !authorizing
@@ -593,7 +590,7 @@ export function RenameAccountDialog({
   const wasPending = useRef(pending)
   const form = useForm({
     defaultValues: { alias: draft ?? account.alias },
-    validationLogic: revalidateLogic({ mode: 'blur' }),
+    validationLogic: revalidateLogic({ mode: 'change' }),
     validators: { onDynamic: z.object({ alias: renameAccountSchema.shape.alias }) },
     onSubmit: async ({ value }) => {
       if (!open || pending) return

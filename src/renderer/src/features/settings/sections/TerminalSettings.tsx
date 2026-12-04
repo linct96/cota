@@ -82,7 +82,7 @@ export function TerminalSettings() {
   })
   const scrollbackForm = useForm({
     defaultValues: { scrollback: String(preferences.scrollback) },
-    validationLogic: revalidateLogic({ mode: 'blur' }),
+    validationLogic: revalidateLogic({ mode: 'change' }),
     validators: { onDynamic: scrollbackFormSchema },
     onSubmit: async ({ value }) => {
       setScrollbackError(undefined)
@@ -595,10 +595,8 @@ export function TerminalSettings() {
 
             <FieldError className="terminal-settings-shell-error">{shellError}</FieldError>
 
-            <shellForm.Subscribe
-              selector={(state) => [state.canSubmit, state.isSubmitting] as const}
-            >
-              {([canSubmit, submitting]) => (
+            <shellForm.Subscribe selector={(state) => state.isSubmitting}>
+              {(submitting) => (
                 <DialogFooter className="terminal-settings-dialog-footer mt-2">
                   <Button
                     type="button"
@@ -612,7 +610,7 @@ export function TerminalSettings() {
                   <Button
                     className="terminal-settings-shell-submit"
                     type="submit"
-                    disabled={!canSubmit || saving || submitting}
+                    disabled={saving || submitting}
                   >
                     保存
                   </Button>
@@ -692,10 +690,8 @@ export function TerminalSettings() {
               {scrollbackError}
             </FieldError>
 
-            <scrollbackForm.Subscribe
-              selector={(state) => [state.canSubmit, state.isSubmitting] as const}
-            >
-              {([canSubmit, submitting]) => (
+            <scrollbackForm.Subscribe selector={(state) => state.isSubmitting}>
+              {(submitting) => (
                 <DialogFooter className="terminal-settings-dialog-footer mt-2">
                   <Button
                     type="button"
@@ -708,7 +704,7 @@ export function TerminalSettings() {
                   <Button
                     className="terminal-settings-scrollback-submit"
                     type="submit"
-                    disabled={!canSubmit || saving || submitting}
+                    disabled={saving || submitting}
                   >
                     保存
                   </Button>

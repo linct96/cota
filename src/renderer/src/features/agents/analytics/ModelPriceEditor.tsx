@@ -146,8 +146,8 @@ export function ModelPriceEditor({
         </fieldset>
       </FieldGroup>
       <DialogFooter className="pricing-editor-footer">
-        <form.Subscribe selector={(state) => [state.canSubmit, state.isSubmitting] as const}>
-          {([canSubmit, submitting]) => (
+        <form.Subscribe selector={(state) => state.isSubmitting}>
+          {(submitting) => (
             <>
               <Button
                 className="pricing-editor-cancel"
@@ -158,11 +158,7 @@ export function ModelPriceEditor({
               >
                 取消
               </Button>
-              <Button
-                className="pricing-editor-save"
-                type="submit"
-                disabled={!canSubmit || submitting}
-              >
+              <Button className="pricing-editor-save" type="submit" disabled={submitting}>
                 {submitting ? '保存中…' : '保存'}
               </Button>
             </>
