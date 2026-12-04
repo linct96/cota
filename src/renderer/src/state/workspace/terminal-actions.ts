@@ -25,6 +25,7 @@ export const createTerminalActions: StateCreator<
     | 'swapTerminalPanes'
     | 'resizeTerminalSplit'
     | 'updateTab'
+    | 'reportTerminalViewError'
     | 'closeTab'
     | 'closePane'
   >
@@ -244,6 +245,12 @@ export const createTerminalActions: StateCreator<
       if (agent) get().receiveAgent({ type: 'state', session: agent })
     },
 
+    reportTerminalViewError(id, viewError) {
+      // A tab opened while disconnected may never have started. Don't strand it as unclosable.
+      const starting = get().tabs.find((tab) => tab.id === id)?.status === 'starting'
+      get().updateTab(id, starting ? { viewError, status: 'error' } : { viewError })
+    },
+
     async closeTab(id) {
       if (get().removingWorkspace) return
       if (!id) {
@@ -416,7 +423,9 @@ export const createTerminalActions: StateCreator<
         else if (removed && event.type === 'exit')
           recovery = { ...recovery, status: 'exited', exitCode: event.exitCode }
         else if (removed && event.type === 'error')
-          recovery = { ...recovery, status: 'error', error: event.error }
+          recovery = event.viewDetached
+            ? { ...recovery, viewError: event.error }
+            : { ...recovery, status: 'error', error: event.error }
       })
       const stopAgents = window.desktop.onAgent((event) => {
         if (!removed) return

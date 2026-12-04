@@ -5,6 +5,7 @@ import { Terminal } from '@xterm/headless'
 import { createTerminalKeyboardState } from '../../../src/shared/terminal-keyboard-state'
 import type { TerminalEvent } from '../../../src/shared/contracts'
 import { TerminalManager } from '../../../src/main/terminal/manager'
+import { RENDER_ACK_TIMEOUT_MS } from '../../../src/main/terminal/output'
 
 describe('Terminal output and attachments', () => {
   it('batches output, pauses at high water, and resumes only after rendering acknowledgements', async () => {
@@ -19,12 +20,48 @@ describe('Terminal output and attachments', () => {
     await vi.advanceTimersByTimeAsync(12)
     expect(events).toHaveLength(1)
     expect(process.pause).toHaveBeenCalled()
-    await vi.runAllTimersAsync()
     const resumes = process.resume.mock.calls.length
     manager.acknowledge(entry.id, attachmentId, 999999)
     expect(process.resume).toHaveBeenCalledTimes(resumes)
     manager.acknowledge(entry.id, attachmentId, 150000)
     expect(process.resume).toHaveBeenCalledTimes(resumes + 1)
+    await vi.advanceTimersByTimeAsync(RENDER_ACK_TIMEOUT_MS)
+    expect(events).toHaveLength(1)
+  })
+
+  it('expires only the stalled attachment and extends its deadline only for real ACK progress', async () => {
+    const send = vi.fn<(event: TerminalEvent) => void>()
+    const manager = new TerminalManager(send)
+    const entry = options()
+    await manager.create(entry, settings)
+    const first = await attach(manager, entry)
+    const process = mocks.spawn.mock.results[0].value
+    process.listeners.data('x'.repeat(150000))
+    await vi.advanceTimersByTimeAsync(24)
+    expect(process.pause).toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(RENDER_ACK_TIMEOUT_MS - 100)
+    manager.acknowledge(entry.id, first.attachmentId, 1)
+    await vi.advanceTimersByTimeAsync(RENDER_ACK_TIMEOUT_MS - 100)
+    expect(send.mock.calls.map(([event]) => event.type)).toEqual(['data'])
+    manager.acknowledge(entry.id, first.attachmentId, 0)
+    manager.acknowledge(entry.id, randomUUID(), 1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'error',
+        attachmentId: first.attachmentId,
+        viewDetached: true,
+      }),
+    )
+    expect(process.resume).toHaveBeenCalled()
+    expect(mocks.stop).not.toHaveBeenCalled()
+
+    process.listeners.data('\r\nSTILL_RUNNING\r\n')
+    const current = await attach(manager, entry)
+    expect(current.snapshot).toContain('STILL_RUNNING')
+    expect(mocks.spawn).toHaveBeenCalledOnce()
+    await manager.close(entry.id)
   })
 
   it('reports exit code, flushes pending output and rejects later input', async () => {
@@ -36,7 +73,7 @@ describe('Terminal output and attachments', () => {
     const process = mocks.spawn.mock.results[0].value
     process.listeners.data('last output')
     process.listeners.exit({ exitCode: 7 })
-    await vi.runAllTimersAsync()
+    await vi.advanceTimersByTimeAsync(24)
     expect(send.mock.calls.map(([event]) => event.type)).toEqual(['data', 'exit'])
     expect(send).toHaveBeenLastCalledWith({
       type: 'exit',
@@ -68,7 +105,7 @@ describe('Terminal output and attachments', () => {
     expect(first.snapshot.endsWith('\x1b[=0u')).toBe(true)
     const process = mocks.spawn.mock.results[0].value
     process.listeners.data('x'.repeat(150000))
-    await vi.runAllTimersAsync()
+    await vi.advanceTimersByTimeAsync(24)
     manager.detach(entry.id, first.attachmentId)
     const resumes = process.resume.mock.calls.length
     process.listeners.data('\r\nWHILE_DETACHED\r\n\x1b[>1u\x1b[>3u\x1b[?1049h\x1b[>7')
@@ -118,7 +155,7 @@ describe('Terminal output and attachments', () => {
     }
     manager.detach(entry.id, first.attachmentId)
     process.listeners.data('y'.repeat(150000))
-    await vi.runAllTimersAsync()
+    await vi.advanceTimersByTimeAsync(24)
     expect(send).toHaveBeenLastCalledWith(
       expect.objectContaining({ attachmentId: second.attachmentId }),
     )
@@ -178,7 +215,7 @@ describe('Terminal output and attachments', () => {
     const attaching = manager.attach({ ...entry, attachmentId: randomUUID() })
     await Promise.resolve()
     process.listeners.data('AFTER_BARRIER\r\n')
-    await vi.runAllTimersAsync()
+    await vi.advanceTimersByTimeAsync(24)
     const restored = await attaching
     expect(restored.snapshot).toContain('BEFORE_BARRIER')
     expect(restored.snapshot).not.toContain('AFTER_BARRIER')

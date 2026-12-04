@@ -104,6 +104,53 @@ describe('Terminal tabs and split panes', () => {
     expect(store().tabs[0]).toMatchObject({ status: 'running', error: undefined, agentRevision: 7 })
   })
 
+  it('keeps a Shell eligible for input when its Agent is removed during snapshot replay', async () => {
+    const { store, a, states } = await prepareSplitPriority()
+    const agent = states.working.agent!
+    store().receiveAgent({ type: 'state', session: agent })
+    expect(store().tabs.find(({ id }) => id === a.id)?.agent).toEqual(agent)
+    store().reportTerminalViewError(a.id, 'renderer stalled')
+    expect(store().tabs.find(({ id }) => id === a.id)?.status).toBe('running')
+
+    store().receiveAgent({
+      type: 'removed',
+      terminalId: a.id,
+      launchId: agent.launchId,
+      revision: agent.revision + 1,
+    })
+    store().updateTab(a.id, { status: 'running', agent, viewError: undefined })
+    expect(store().tabs.find(({ id }) => id === a.id)).toMatchObject({
+      status: 'running',
+      viewError: undefined,
+      agent: undefined,
+      agentRevision: agent.revision + 1,
+    })
+  })
+
+  it.each(['pane', 'group'] as const)(
+    'can close a %s after a terminal created during disconnect fails to attach',
+    async (target) => {
+      const store = () => useWorkspace.getState()
+      await store().bootstrap()
+      await store().openProject()
+      const { id: first } = store().tabs[0]
+      store().updateTab(first, { status: 'running' })
+      store().receiveAgent({ type: 'disconnected' })
+      store().splitTerminal(first)
+      const { id, status } = store().tabs[1]
+      expect(status).toBe('starting')
+      store().receiveAgent({ type: 'connected' })
+      store().reportTerminalViewError(id, 'terminal session not found')
+
+      if (target === 'pane') await store().closePane(id)
+      else await store().closeTab(first)
+      expect(api.createTerminal).not.toHaveBeenCalled()
+      expect(api.closeTerminal).toHaveBeenCalledWith(id)
+      expect(store().tabs.some((tab) => tab.id === id)).toBe(false)
+      expect(store().tabs.some((tab) => tab.id === first)).toBe(target === 'pane')
+    },
+  )
+
   it('creates split panes in one tab and persists the resized layout', async () => {
     const store = () => useWorkspace.getState()
     const splitShortcuts = ['split-terminal', 'split-terminal-down'] as const
@@ -596,6 +643,27 @@ describe('Terminal tabs and split panes', () => {
     await closing
     expect(currentWorkspace(store())?.id).toBe(workspace.id)
     expect(store().tabs).toEqual(tabs)
+  })
+
+  it('restores a still-running terminal when the view stalls during a failed close', async () => {
+    const store = () => useWorkspace.getState()
+    await store().openProject()
+    const { id } = store().tabs[0]
+    store().updateTab(id, { status: 'running' })
+    vi.mocked(api.closeTerminal).mockImplementationOnce(() => {
+      const onTerminal = vi.mocked(api.onTerminal).mock.calls.at(-1)![1]
+      onTerminal({ type: 'closing', id, closing: true })
+      onTerminal({
+        type: 'error',
+        id,
+        attachmentId: 'old-view',
+        viewDetached: true,
+        error: 'stalled',
+      })
+      return Promise.resolve({ ok: false, error: 'clean-up failed' })
+    })
+    await store().closeTab(id)
+    expect(store().tabs[0]).toMatchObject({ id, status: 'running', viewError: 'stalled' })
   })
 
   it.each(['cancelled', 'rejected'] as const)(

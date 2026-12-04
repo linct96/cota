@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -61,6 +61,8 @@ it(`reconnects a ${packaged ? 'packaged' : 'built'} Host without replacing its s
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'chs-')))
   const token = randomBytes(32).toString('hex')
   const clients: HostClient[] = []
+  const stalledAttachments = new Set<string>()
+  const detachedViews = new Map<string, string>()
   // Cleanup is registered before launch and must also handle a failed launch.
   let hostPid: number | undefined = undefined
 
@@ -69,8 +71,11 @@ it(`reconnects a ${packaged ? 'packaged' : 'built'} Host without replacing its s
     socket.setTimeout(15_000, () => socket.destroy(new Error('Host request timed out')))
     let output = ''
     const client = new HostClient(socket, (event) => {
+      if (event.type === 'error' && event.viewDetached)
+        detachedViews.set(event.id, event.attachmentId)
       if (event.type !== 'data') return
       output += event.data
+      if (stalledAttachments.has(event.attachmentId)) return
       void client
         .request('acknowledge', [event.id, event.attachmentId, event.data.length])
         .catch(() => {})
@@ -266,30 +271,52 @@ child.once('spawn', () => { console.log(child.pid); child.unref() })
     await second.client.request('write', [options.id, '\x03'])
     await delay(300)
   }
-  await second.client.request('detach', [options.id, attachmentId])
-  await second.client.request('write', [
-    options.id,
-    isWindows
-      ? "[Console]::Write(([char]27)+'[?1049l'); for ($i=0; $i -lt 16000; $i++) { [Console]::WriteLine('detached output '+$i) }; [Console]::WriteLine('COTA_DONE_PID='+$PID); exit 7\r"
-      : "printf '\\033[?1049l'; for ((i=0;i<16000;i++)); do printf 'detached output %05d\\n' \"$i\"; done; printf '\\nCOTA_DONE_PID=%s\\n' \"$$\"; exit 7\r",
-  ])
-  await expect
-    .poll(async () => (await second.client.request('list', []))[0]?.exited, poll)
-    .toBe(true)
-  const final = await second.client.request('attach', [{ ...options, attachmentId: randomUUID() }])
-  expect(final.exitCode).toBe(7)
-  expect(
-    final.snapshot,
-    'must resume the original shell without detached output blocking it',
-  ).toContain(`COTA_DONE_PID=${shellPid}`)
   const cleanup = { ...options, id: randomUUID() }
   await second.client.request('create', [cleanup, preferences])
   await second.client.request('attach', [{ ...cleanup, attachmentId: randomUUID() }])
+  const generation = second.client.connectionGeneration
+  stalledAttachments.add(attachmentId)
+  await second.client.request('write', [
+    options.id,
+    isWindows
+      ? "[Console]::Write(([char]27)+'[?1049l'); for ($i=0; $i -lt 16000; $i++) { [Console]::WriteLine('slow view '+$i) }; Set-Content -LiteralPath 'view-completed.pid' -Value $PID -Encoding ascii; [Console]::WriteLine('COTA_DONE_PID='+$PID)\r"
+      : "printf '\\033[?1049l'; for ((i=0;i<16000;i++)); do printf 'slow view %05d\\n' \"$i\"; done; printf '%s\\n' \"$$\" > view-completed.pid; printf '\\nCOTA_DONE_PID=%s\\n' \"$$\"\r",
+  ])
+  await expect.poll(() => second.output, poll).toMatch(/slow view 0*42\b/)
+  const completion = join(cwd, 'view-completed.pid')
+  await expect(readFile(completion)).rejects.toMatchObject({ code: 'ENOENT' })
   await second.client.request('write', [
     cleanup.id,
     isWindows ? "[Console]::WriteLine('COTA_IDLE'+'_SHELL')\r" : "printf 'COTA_IDLE_%s\\n' SHELL\r",
   ])
   await expect.poll(() => second.output, poll).toContain('COTA_IDLE_SHELL')
+  expect(detachedViews.has(options.id)).toBe(false)
+  await expect.poll(() => detachedViews.get(options.id), poll).toBe(attachmentId)
+  expect(detachedViews.has(cleanup.id)).toBe(false)
+  expect(second.client.connectionGeneration).toBe(generation)
+  expect(connectAgain).toHaveBeenCalledOnce()
+  expect(alive(shellPid)).toBe(true)
+  // Verify the original process resumed without waiting for any attach request.
+  await vi.waitFor(
+    async () => expect((await readFile(completion, 'utf8')).trim()).toBe(`${shellPid}`),
+    poll,
+  )
+
+  const reattached = await second.client.request('attach', [
+    { ...options, attachmentId: randomUUID() },
+  ])
+  expect(reattached.exited).toBe(false)
+  await second.client.request('write', [options.id, 'exit 7\r'])
+  await expect
+    .poll(
+      async () =>
+        (await second.client.request('list', [])).find(({ id }) => id === options.id)?.exited,
+      poll,
+    )
+    .toBe(true)
+  const final = await second.client.request('attach', [{ ...options, attachmentId: randomUUID() }])
+  expect(final.exitCode).toBe(7)
+  expect(final.snapshot).toContain(`COTA_DONE_PID=${shellPid}`)
   await expect
     .poll(() => second.client.request('needsCloseConfirmation', [cleanup.id]), poll)
     .toBe(false)

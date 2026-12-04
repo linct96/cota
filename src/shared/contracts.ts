@@ -164,7 +164,7 @@ export type TerminalEvent =
       | { type: 'data'; id: string; data: string }
       | { type: 'activity'; id: string; activity: ShellActivity }
       | { type: 'exit'; id: string; exitCode: number; signal?: number }
-      | { type: 'error'; id: string; error: string }
+      | { type: 'error'; id: string; error: string; viewDetached?: true }
     ) & { attachmentId: string })
   | { type: 'closing'; id: string; attachmentId?: string; closing: boolean }
 

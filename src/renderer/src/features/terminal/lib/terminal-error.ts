@@ -10,6 +10,11 @@ const KNOWN_ERROR_RULES: {
   tone: 'warning' | 'destructive'
 }[] = [
   {
+    pattern: /终端视图渲染超时/,
+    title: '终端视图无响应',
+    tone: 'warning',
+  },
+  {
     pattern: /接收过慢|读取过慢/,
     title: '终端输出过快，连接已暂停',
     tone: 'warning',

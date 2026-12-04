@@ -36,6 +36,7 @@ export interface TerminalTab {
   shellUnread?: boolean
   exitCode?: number
   error?: string
+  viewError?: string
   // shortcut: 连接失败已读仅保留在 Renderer；需要跨应用重启恢复时再迁移到 Host。
   errorRead?: boolean
   startupCommand?: string
@@ -107,6 +108,7 @@ export interface WorkspaceState {
   closeWorkspaceTab: (workspaceId: string, key: string) => void
   reorderTab: (workspaceId: string, id: string, toIndex: number) => void
   updateTab: (id: string, value: Partial<TerminalTab>) => void
+  reportTerminalViewError: (id: string, viewError: string) => void
   closeTab: (id?: string) => Promise<void>
   closePane: (id: string, remember?: boolean) => Promise<void>
   savePreferences: (value: Preferences) => Promise<void>

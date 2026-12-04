@@ -39,6 +39,7 @@ export interface Session extends TerminalSession {
   keyboard: ReturnType<typeof createTerminalKeyboardState>
   pending: string[]
   timer?: ReturnType<typeof setTimeout>
+  renderTimer?: ReturnType<typeof setTimeout>
   parsing: number
   inFlight: number
   attachmentId?: string

@@ -31,8 +31,11 @@ export async function startHost(
   const agentPath = hostEndpoint(directory, 'agent')
   const manager = new TerminalManager(
     (event) => {
+      const detached = event.type === 'error' && event.viewDetached
+      if (detached) log('terminal-view-render-timeout')
       for (const [socket, attachments] of clients) {
         if (attachments.get(event.id) !== event.attachmentId) continue
+        if (detached) attachments.delete(event.id)
         try {
           send(socket, { type: 'event', event })
         } catch {

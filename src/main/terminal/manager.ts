@@ -12,7 +12,7 @@ import type { ResolvedTerminalAttach, ResolvedTerminalCreate } from '../host/hos
 import { sameBinding, terminalBinding } from './terminal-binding'
 import type { TerminalProcessRoot } from '../../shared/workspace-ports'
 import type { Session } from './session'
-import { flow, flush } from './output'
+import { detachView, flow, flush, watchRenderProgress } from './output'
 import { createTerminal } from './create'
 import { TerminalAgentIntegration } from './agent-integration'
 
@@ -170,12 +170,7 @@ export class TerminalManager {
   detach(id: string, attachmentId?: string): void {
     const session = this.sessions.get(terminalId(id))
     if (!session || session.attachmentId !== attachmentId) return
-    session.attachmentId = undefined
-    if (session.timer) clearTimeout(session.timer)
-    session.timer = undefined
-    session.pending = []
-    session.inFlight = 0
-    flow(session)
+    detachView(session)
   }
 
   isLive(id: string): boolean {
@@ -239,11 +234,12 @@ export class TerminalManager {
       !session ||
       session.attachmentId !== attachmentId ||
       !Number.isInteger(length) ||
-      Number(length) < 0 ||
+      Number(length) <= 0 ||
       Number(length) > session.inFlight
     )
       return
     session.inFlight -= Number(length)
+    watchRenderProgress(session, this.send)
     flow(session)
   }
 
@@ -288,7 +284,7 @@ export class TerminalManager {
       if (session.agent && !session.exited) this.agents.runtime(id, 'stopping')
       session.closing = (async () => {
         if (!session.exited && session.child) await stopProcessTree(session.child.pid)
-        if (session.timer) clearTimeout(session.timer)
+        detachView(session)
         for (const subscription of session.subscriptions) subscription.dispose()
         for (const reject of session.attaching) reject(new Error('终端正在关闭。'))
         session.attaching.clear()

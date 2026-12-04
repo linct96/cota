@@ -159,7 +159,7 @@ function PaneView({
   const canSwap = swapCandidates.length > 1 && swapCandidates.includes(tab)
   const paneStatus = tab.closingStatus
     ? undefined
-    : tab.status === 'error'
+    : tab.status === 'error' || tab.viewError
       ? 'error'
       : tab.status !== 'exited' && hostState === 'disconnected'
         ? 'disconnected'
