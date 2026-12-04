@@ -35,7 +35,6 @@ const workspaceOperations = new Set([
   'git:remove-worktree',
   'git:unlink-worktree',
   'git:mutate',
-  'worktree-setup:start',
   'code-hosting:create',
   'code-hosting:merge',
   'code-hosting:clear-creation',

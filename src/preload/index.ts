@@ -235,10 +235,6 @@ const api: DesktopAPI = {
   worktreeSetupConfig: (path) => ipcRenderer.invoke('worktree-setup:config', path),
   saveWorktreeSetupConfig: (path, value) =>
     ipcRenderer.invoke('worktree-setup:save-config', path, value),
-  inspectWorktreeSetup: (target) => ipcRenderer.invoke('worktree-setup:inspect', target),
-  startWorktreeSetup: (target, definition) =>
-    ipcRenderer.invoke('worktree-setup:start', target, definition),
-  stopWorktreeSetup: (target) => ipcRenderer.invoke('worktree-setup:stop', target),
   workspacePath: (target) => ipcRenderer.invoke('workspace:path', target),
   listWorkspaceOpeners: () => ipcRenderer.invoke('workspace:openers'),
   getWorkspaceOpenerIcons: (ids) => ipcRenderer.invoke('workspace:opener-icons', ids),

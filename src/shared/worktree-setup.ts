@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+export const MAX_WORKTREE_SETUP_RULES = 20
+
 export const worktreeSetupSchema = z.object({
   command: z
     .string()
@@ -32,17 +34,51 @@ export const worktreeSetupSchema = z.object({
 
 export type WorktreeSetupConfig = z.infer<typeof worktreeSetupSchema>
 
+export const worktreeSetupRuleSchema = worktreeSetupSchema
+  .extend({
+    id: z.string().regex(/^[\w-]{1,64}$/, '初始化规则标识无效。'),
+    name: z
+      .string()
+      .trim()
+      .min(1, '请输入规则名称。')
+      .max(80, '规则名称最多 80 字符。')
+      .refine((value) => !/[\0\r\n]/.test(value), '规则名称不能包含换行或空字符。'),
+  })
+  .refine(
+    (value) => value.command.length > 0 || value.copyFiles.length > 0,
+    '请至少填写复制本地文件或初始化命令。',
+  )
+
+export const worktreeSetupRulesSchema = z
+  .array(worktreeSetupRuleSchema)
+  .max(MAX_WORKTREE_SETUP_RULES, `每个项目最多配置 ${MAX_WORKTREE_SETUP_RULES} 条初始化规则。`)
+  .refine(
+    (rules) => new Set(rules.map((rule) => rule.id)).size === rules.length,
+    '初始化规则标识重复。',
+  )
+
+export type WorktreeSetupRule = z.infer<typeof worktreeSetupRuleSchema>
+
+export function parseWorktreeSetupRules(value: unknown): WorktreeSetupRule[] {
+  if (Array.isArray(value)) return worktreeSetupRulesSchema.parse(value)
+  const legacy = worktreeSetupSchema.parse(value)
+  if (!legacy.command && legacy.copyFiles.length === 0) return []
+  return [{ id: 'default', name: '默认初始化', ...legacy }]
+}
+
 export interface WorktreeSetupRun {
   status: 'running' | 'succeeded' | 'failed' | 'interrupted'
   startedAt: string
   finishedAt?: string
   log: string
   definition: WorktreeSetupConfig
+  ruleId?: string
+  ruleName?: string
 }
 
 export interface WorktreeSetupSnapshot {
   running: boolean
-  definition: WorktreeSetupConfig
+  rules: WorktreeSetupRule[]
   run?: WorktreeSetupRun
 }
 

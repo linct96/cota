@@ -1,13 +1,11 @@
 import { useShallow } from 'zustand/react/shallow'
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { useRouter } from '@tanstack/react-router'
 import { CopyMinus, CopyPlus, FolderOpen, FolderPlus, ListPlus } from 'lucide-react'
 import { nextWorkspaceName, useWorkspace } from '@/state/workspace'
-import type { WorkspaceTarget } from '../../../../../shared/contracts'
 import { ShortcutKbd } from '@/components/ShortcutKbd'
 import { useLeftPanel } from '@/state/left-panel-store'
 import { WorktreeDialog } from '@/features/workspace/worktree/WorktreeDialog'
-import { WorktreeSetupConfigDialog } from '@/features/workspace/worktree/WorktreeSetupConfigDialog'
-import { WorktreeSetupDialog } from '@/features/workspace/worktree/WorktreeSetupDialog'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -59,13 +57,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
       creatingWorktree: currentState.creatingWorktree,
     })),
   )
+  const router = useRouter()
   const leftPanelOpen = useLeftPanel((currentState) => currentState.open)
   const agentsOpen = useLeftPanel((currentState) => currentState.agentsOpen)
   const agentListTrigger = useRef<HTMLButtonElement>(null)
   const projectBranches = useProjectBranches(state.workspaces)
   const [worktreeProject, setWorktreeProject] = useState<string>()
-  const [setupProject, setSetupProject] = useState<string>()
-  const [setupTarget, setSetupTarget] = useState<{ target: WorkspaceTarget; error?: string }>()
   const menuTrigger = useRef<HTMLElement | null>(null)
   const workspaceDialogTrigger = useRef<HTMLElement | null>(null)
   const [openProjects, setOpenProjects] = useState<Record<string, boolean>>({})
@@ -151,8 +148,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
         else setRemoval({ projectPath: workspace.projectPath, workspace })
       },
       createWorktree: setWorktreeProject,
-      configureWorktree: setSetupProject,
-      initializeWorktree: (target) => setSetupTarget({ target }),
+      openProjectSettings(projectPath) {
+        void router.navigate({
+          to: '/settings',
+          search: { section: 'project', project: projectPath },
+        })
+      },
     }),
     [
       workspaces,
@@ -162,6 +163,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
       setRemoval,
       runGroupingChange,
       setGroupNameTarget,
+      router,
     ],
   )
   const renderProject = (path: string) => (
@@ -350,26 +352,6 @@ export const ProjectSidebar = memo(function ProjectSidebar({
           key={worktreeProject}
           projectPath={worktreeProject}
           close={() => setWorktreeProject(undefined)}
-          initialized={(target, error) => setSetupTarget({ target, error })}
-        />
-      )}
-      {setupProject && (
-        <WorktreeSetupConfigDialog
-          key={setupProject}
-          projectPath={setupProject}
-          close={() => setSetupProject(undefined)}
-        />
-      )}
-      {setupTarget && (
-        <WorktreeSetupDialog
-          key={setupTarget.target.workspaceId}
-          target={setupTarget.target}
-          initialError={setupTarget.error}
-          close={() => setSetupTarget(undefined)}
-          configure={() => {
-            setSetupProject(setupTarget.target.projectPath)
-            setSetupTarget(undefined)
-          }}
         />
       )}
       <WorkspaceNameDialog

@@ -7,6 +7,7 @@ import { WorktreeSetupService } from '../../src/main/git/worktrees/setup'
 import { ConfigStore } from '../../src/main/settings/config-store'
 import { isWindows, powershell } from '../../src/main/system/platform'
 import * as shells from '../../src/main/system/shell'
+import * as processes from '../../src/main/system/process-tree'
 import { gitAvailable, linkDirectory } from '../helpers/git'
 import {
   git,
@@ -67,11 +68,13 @@ describe.skipIf(!gitAvailable)('Native worktree paths and setup', () => {
       )
       const created = await manager.createWorktree(input(repo))
       const directory = join(root, 'setup-logs')
-      const setup = new WorktreeSetupService(config, manager, directory)
+      const warn = vi.fn()
+      const setup = new WorktreeSetupService(config, manager, directory, warn)
       return {
         ...created,
         setup,
         directory,
+        warn,
         target: { projectPath: repo, workspaceId: created.workspace.id },
       }
     }
@@ -85,30 +88,42 @@ describe.skipIf(!gitAvailable)('Native worktree paths and setup', () => {
       })
       return (await setup.inspect(target)).run!
     }
-    it('confirms before copying, runs in the worktree, preserves edits on retry and persists the result', async () => {
-      const { setup, record, target, directory } = await fixture()
+    it('runs a migrated rule, preserves edits on retry and persists the result', async () => {
+      const { setup, record, target, directory, warn } = await fixture()
       try {
         await writeFile(join(repo, '.env.local'), 'local-secret')
         await mkdir(join(repo, 'config'))
         await writeFile(join(repo, 'config/local.json'), '{"local":true}')
-        const definition = {
+        const rule = {
+          id: 'default',
+          name: '默认初始化',
           command: isWindows
             ? "[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); [Console]::WriteLine($PWD.Path); [IO.File]::WriteAllText((Join-Path $PWD.Path 'initialized.txt'), 'ready')"
             : 'pwd; cat .env.local; printf ready > initialized.txt',
           copyFiles: ['.env.local', 'config/local.json'],
         }
-        await config.saveWorktreeSetup(repo, definition)
+        const configPath = join(root, 'config.json')
+        const rawConfig = JSON.parse(await readFile(configPath, 'utf8'))
+        await writeFile(
+          configPath,
+          JSON.stringify({
+            ...rawConfig,
+            worktreeSetups: { [repo]: { command: rule.command, copyFiles: rule.copyFiles } },
+          }),
+        )
+        await config.load()
+        expect(setup.rules(repo)).toEqual([rule])
         expect((await setup.inspect(target)).run).toBeUndefined()
-        expect(await setup.start(target, definition, () => Promise.resolve(false))).toBe(false)
-        await expect(lstat(join(record.path, '.env.local'))).rejects.toMatchObject({
-          code: 'ENOENT',
-        })
-        const confirm = vi.fn((_description: string) => Promise.resolve(true))
-        expect(await setup.start(target, definition, confirm)).toBe(true)
-        expect(confirm.mock.calls[0][0]).toContain(record.path)
-        expect(confirm.mock.calls[0][0]).toContain(repo)
+        const cleanup = isWindows
+          ? undefined
+          : vi.spyOn(processes, 'stopProcessTree').mockRejectedValueOnce(new Error('临时失败'))
+        await setup.start(target, rule)
         const first = await settled(setup, target)
+        if (cleanup) expect(cleanup).toHaveBeenCalledTimes(2)
+        expect(warn).not.toHaveBeenCalled()
         expect(first.status).toBe('succeeded')
+        expect(first.ruleId).toBe(rule.id)
+        expect(first.ruleName).toBe(rule.name)
         expect(first.log).toContain(record.path)
         expect(await readFile(join(record.path, 'config/local.json'), 'utf8')).toBe(
           '{"local":true}',
@@ -117,7 +132,7 @@ describe.skipIf(!gitAvailable)('Native worktree paths and setup', () => {
         if (!isWindows)
           expect((await lstat(join(record.path, '.env.local'))).mode & 0o777).toBe(0o600)
         await writeFile(join(record.path, '.env.local'), 'edited')
-        await setup.start(target, definition, () => Promise.resolve(true))
+        await setup.start(target, rule)
         expect((await settled(setup, target)).log).toContain('保留已有文件')
         expect(await readFile(join(record.path, '.env.local'), 'utf8')).toBe('edited')
         expect(await readFile(join(repo, '.env.local'), 'utf8')).toBe('local-secret')
@@ -126,7 +141,7 @@ describe.skipIf(!gitAvailable)('Native worktree paths and setup', () => {
         expect(
           (await new ConfigStore(join(root, 'config.json'), join(root, 'workspace.json')).load())
             .config.worktreeSetups?.[repo],
-        ).toEqual(definition)
+        ).toEqual([rule])
         const last = (await reloaded.inspect(target)).run!
         await writeFile(
           join(directory, `${record.id}.json`),
@@ -140,28 +155,33 @@ describe.skipIf(!gitAvailable)('Native worktree paths and setup', () => {
         await setup.close()
       }
     }, 30_000)
-    it('rejects unsafe paths and symlinks before commands and keeps failed worktrees', async () => {
-      const { setup, record, target } = await fixture()
+    it('rejects unsafe paths and symlinks before commands and reports failures', async () => {
+      const { setup, record, target, warn } = await fixture()
       try {
         const outside = join(root, 'outside-secret')
         await writeFile(outside, 'keep')
         if (isWindows) await linkDirectory(root, join(repo, 'linked'))
         else await symlink(outside, join(repo, 'linked.env'))
-        let definition = {
+        let rule = {
+          id: 'unsafe-rule',
+          name: '不安全规则',
           command: forbidden,
           copyFiles: [isWindows ? 'linked/outside-secret' : 'linked.env'],
         }
-        await config.saveWorktreeSetup(repo, definition)
-        await setup.start(target, definition, () => Promise.resolve(true))
+        await config.saveWorktreeSetup(repo, [rule])
+        await setup.start(target, rule)
         expect((await settled(setup, target)).status).toBe('failed')
+        expect(warn).toHaveBeenCalledExactlyOnceWith(
+          expect.stringContaining('初始化失败，工作树已保留'),
+        )
         await mkdir(join(repo, 'config'))
         await writeFile(join(repo, 'config/secret'), 'secret')
         const outsideDirectory = join(root, 'outside-directory')
         await mkdir(outsideDirectory)
         await linkDirectory(outsideDirectory, join(record.path, 'config'))
-        definition = { ...definition, copyFiles: ['config/secret'] }
-        await config.saveWorktreeSetup(repo, definition)
-        await setup.start(target, definition, () => Promise.resolve(true))
+        rule = { ...rule, copyFiles: ['config/secret'] }
+        await config.saveWorktreeSetup(repo, [rule])
+        await setup.start(target, rule)
         expect((await settled(setup, target)).status).toBe('failed')
         await expect(lstat(join(record.path, 'should-not-exist'))).rejects.toMatchObject({
           code: 'ENOENT',
@@ -180,27 +200,27 @@ describe.skipIf(!gitAvailable)('Native worktree paths and setup', () => {
     it('blocks duplicate runs and removal, then stops the owned process and allows inspection', async () => {
       const { setup, target, record } = await fixture()
       try {
-        const definition = {
+        const rule = {
+          id: 'slow-rule',
+          name: '耗时初始化',
           command: isWindows
             ? `[Console]::WriteLine('started'); Start-Sleep -Seconds 30; ${forbidden}`
             : `printf 'started\\n'; sleep 30; ${forbidden}`,
           copyFiles: [],
         }
-        await config.saveWorktreeSetup(repo, definition)
-        await setup.start(target, definition, () => Promise.resolve(true))
+        await config.saveWorktreeSetup(repo, [rule])
+        await setup.start(target, rule)
         await vi.waitFor(
           async () => expect((await setup.inspect(target)).run?.log).toMatch(/^started\r?$/m),
           { timeout: 5000 },
         )
-        await expect(setup.start(target, definition, () => Promise.resolve(true))).rejects.toThrow(
-          '重复执行',
-        )
+        await expect(setup.start(target, rule)).rejects.toThrow('重复执行')
         expect((await manager.inspectRemoval(record.id, [])).blockers).toContain('INITIALIZING')
         await expect(manager.removeWorktree(record.id, removalOptions())).rejects.toMatchObject({
           code: 'REMOVAL_BLOCKED',
         })
         await expect(manager.unlinkWorktree(record.id, removalOptions())).rejects.toThrow(
-          '停止工作区初始化',
+          '工作树正在初始化',
         )
         await setup.stop(target)
         expect((await setup.inspect(target)).run?.status).toBe('interrupted')
@@ -212,29 +232,42 @@ describe.skipIf(!gitAvailable)('Native worktree paths and setup', () => {
         await setup.close()
       }
     }, 15000)
-    it('requires fresh configuration and rechecks shutdown authorization after confirmation', async () => {
+    it('keeps removal blocked until process cleanup can be confirmed', async () => {
+      const { setup, record, target, warn } = await fixture()
+      const rule = { id: 'cleanup-rule', name: '清理规则', command: 'exit 0', copyFiles: [] }
+      await config.saveWorktreeSetup(repo, [rule])
+      const error = new Error('清理失败')
+      const cleanup = vi.spyOn(processes, 'stopProcessTree').mockRejectedValueOnce(error)
+      if (!isWindows) cleanup.mockRejectedValueOnce(error)
+      try {
+        await setup.start(target, rule)
+        await vi.waitFor(() =>
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining('子进程清理未完成')),
+        )
+        expect(cleanup).toHaveBeenCalledTimes(isWindows ? 1 : 2)
+        expect((await manager.inspectRemoval(record.id, [])).blockers).toContain('INITIALIZING')
+      } finally {
+        if (!isWindows) await setup.close()
+      }
+      if (isWindows) {
+        await expect(setup.close()).rejects.toBe(error)
+        expect(cleanup).toHaveBeenCalledTimes(1)
+        expect((await manager.inspectRemoval(record.id, [])).blockers).toContain('INITIALIZING')
+      } else {
+        expect((await manager.inspectRemoval(record.id, [])).blockers).not.toContain('INITIALIZING')
+      }
+    }, 15000)
+    it('requires fresh configuration and rechecks shutdown authorization before starting', async () => {
       const { setup, target } = await fixture()
-      const definition = { command: forbidden, copyFiles: [] }
-      await config.saveWorktreeSetup(repo, definition)
+      const rule = { id: 'fresh-rule', name: '校验规则', command: forbidden, copyFiles: [] }
+      await config.saveWorktreeSetup(repo, [rule])
+      await expect(setup.start(target, { ...rule, command: 'old command' })).rejects.toThrow(
+        '规则已改变',
+      )
       await expect(
-        setup.start(target, { ...definition, command: 'old command' }, () => Promise.resolve(true)),
-      ).rejects.toThrow('配置已改变')
-      await expect(
-        setup.start(target, definition, async () => {
-          await config.saveWorktreeSetup(repo, { ...definition, command: 'updated' })
-          return true
+        setup.start(target, rule, () => {
+          throw new Error('正在退出')
         }),
-      ).rejects.toThrow('确认期间配置已改变')
-      await config.saveWorktreeSetup(repo, definition)
-      await expect(
-        setup.start(
-          target,
-          definition,
-          () => Promise.resolve(true),
-          () => {
-            throw new Error('正在退出')
-          },
-        ),
       ).rejects.toThrow('正在退出')
       expect((await setup.inspect(target)).run).toBeUndefined()
       expect(setup.running).toBe(false)

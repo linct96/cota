@@ -16,9 +16,9 @@ import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { TerminalBinding, WorkspaceTarget } from '../../../shared/contracts'
-import { worktreeSetupSchema } from '../../../shared/worktree-setup'
+import { worktreeSetupRuleSchema, worktreeSetupSchema } from '../../../shared/worktree-setup'
 import type {
-  WorktreeSetupConfig,
+  WorktreeSetupRule,
   WorktreeSetupRun,
   WorktreeSetupSnapshot,
 } from '../../../shared/worktree-setup'
@@ -37,12 +37,15 @@ const runSchema = z.object({
   finishedAt: z.string().datetime().optional(),
   log: z.string().max(LOG_LIMIT),
   definition: worktreeSetupSchema,
+  ruleId: z.string().max(64).optional(),
+  ruleName: z.string().max(80).optional(),
 })
 interface Job {
   run: WorktreeSetupRun
   child?: ChildProcess
   cancelled: boolean
   cleanupFailed?: boolean
+  windowsCleanup?: Promise<void>
   done: Promise<void>
 }
 
@@ -53,23 +56,24 @@ export class WorktreeSetupService {
     private readonly config: ConfigStore,
     private readonly worktrees: WorktreeManager,
     private readonly directory: string,
+    private readonly warn?: (message: string) => void,
   ) {}
 
   get running(): boolean {
     return this.worktrees.initializing.size > 0
   }
 
-  definition(value: string): WorktreeSetupConfig {
+  rules(value: string): WorktreeSetupRule[] {
     const path = absolutePath(value)
     if (!this.config.snapshot().projects.includes(path)) throw new Error('请先打开项目目录。')
-    return this.config.snapshot().worktreeSetups?.[path] || { command: '', copyFiles: [] }
+    return this.config.snapshot().worktreeSetups?.[path] || []
   }
 
   async inspect(target: WorkspaceTarget): Promise<WorktreeSetupSnapshot> {
     return this.worktrees.withTerminalTarget(target, async (binding) => {
       const id = this.id(binding)
       return {
-        definition: this.definition(binding.projectPath),
+        rules: this.rules(binding.projectPath),
         run: await this.read(id),
         running: this.worktrees.initializing.has(id),
       }
@@ -79,29 +83,13 @@ export class WorktreeSetupService {
   async start(
     target: WorkspaceTarget,
     expected: unknown,
-    confirm: (description: string) => Promise<boolean>,
     assertCanStart: () => void = () => {},
-  ): Promise<boolean> {
-    const accepted = worktreeSetupSchema.parse(expected)
+  ): Promise<void> {
+    const accepted = worktreeSetupRuleSchema.parse(expected)
     return this.worktrees.withTerminalTarget(target, async (binding) => {
       const id = this.id(binding)
       this.config.assertWritable()
       if (this.worktrees.initializing.has(id)) throw new Error('工作区正在初始化，请勿重复执行。')
-      const definition = this.definition(binding.projectPath)
-      if (JSON.stringify(definition) !== JSON.stringify(accepted))
-        throw new Error('初始化配置已改变，请刷新后重新确认。')
-      if (!definition.command && !definition.copyFiles.length)
-        throw new Error('请先在项目菜单中配置工作树初始化。')
-      const previous = await this.read(id)
-      const warning = previous
-        ? '\n这是再次执行，命令可能重复修改数据；请先确认之前的进程已结束、命令可安全重试。'
-        : ''
-      if (
-        !(await confirm(
-          `将在 ${binding.cwd} 中初始化工作区。\n\n从 ${binding.projectPath} 复制指定文件（已有文件不覆盖）：\n${definition.copyFiles.join('\n') || '无'}\n\n执行命令：\n${definition.command || '无'}\n\n命令具有当前用户权限；失败会保留目录及已完成的修改。${warning}`,
-        ))
-      )
-        return false
       await validateTerminalBinding(binding)
       if ((await realpath(binding.projectPath)) !== binding.projectPath)
         throw new Error('项目目录已改变，请重新打开。')
@@ -117,11 +105,20 @@ export class WorktreeSetupService {
           )
       )
         throw new Error('工作区登记已改变，请重新选择。')
-      if (JSON.stringify(this.definition(binding.projectPath)) !== JSON.stringify(definition))
-        throw new Error('确认期间配置已改变，请重新确认。')
+      const rule = this.rules(binding.projectPath).find((entry) => entry.id === accepted.id)
+      if (!rule || JSON.stringify(worktreeSetupRuleSchema.parse(rule)) !== JSON.stringify(accepted))
+        throw new Error('初始化规则已改变，请检查项目设置。')
+      const definition = { command: rule.command, copyFiles: rule.copyFiles }
       let complete!: () => void
       const job: Job = {
-        run: { status: 'running', startedAt: new Date().toISOString(), log: '', definition },
+        run: {
+          status: 'running',
+          startedAt: new Date().toISOString(),
+          log: '',
+          definition,
+          ruleId: rule.id,
+          ruleName: rule.name,
+        },
         cancelled: false,
         done: new Promise<void>((resolve) => {
           complete = resolve
@@ -137,6 +134,7 @@ export class WorktreeSetupService {
         complete()
         throw error
       }
+      let failure: string | undefined
       void this.execute(binding, job)
         .then(() => {
           job.run.status = job.cancelled ? 'interrupted' : 'succeeded'
@@ -147,10 +145,8 @@ export class WorktreeSetupService {
         })
         .catch((error: unknown) => {
           job.run.status = job.cancelled ? 'interrupted' : 'failed'
-          this.append(
-            job,
-            `\n${error instanceof Error ? error.message : String(error)}\n目录和已完成的修改已保留。\n`,
-          )
+          failure = error instanceof Error ? error.message : String(error)
+          this.append(job, `\n${failure}\n目录和已完成的修改已保留。\n`)
         })
         .then(async () => {
           job.run.finishedAt = new Date().toISOString()
@@ -159,13 +155,16 @@ export class WorktreeSetupService {
           } catch (error) {
             job.run.status = 'failed'
             this.append(job, `\n无法保存初始化结果：${String(error)}\n`)
+            failure ??= '无法保存初始化结果。'
             console.error('无法保存 Worktree 初始化结果', error)
           } finally {
             if (!job.cleanupFailed) this.worktrees.initializing.delete(id)
           }
+          if (job.cleanupFailed || (failure !== undefined && !job.cancelled))
+            this.warn?.(`「${basename(binding.cwd)}」初始化失败，工作树已保留：${failure}`)
         })
         .finally(complete)
-      return true
+        .catch((error) => console.error('无法报告 Worktree 初始化失败', error))
     })
   }
 
@@ -183,10 +182,19 @@ export class WorktreeSetupService {
     const job = this.jobs.get(id)
     if (!job || !this.worktrees.initializing.has(id)) return
     job.cancelled = true
-    if (job.child?.pid) await stopProcessTree(job.child.pid)
+    if (job.child?.pid) await this.terminate(job, job.child.pid)
     await job.done
     job.cleanupFailed = false
     this.worktrees.initializing.delete(id)
+  }
+
+  private terminate(job: Job, pid: number): Promise<void> {
+    if (!isWindows) return stopProcessTree(pid)
+    // Reuse the original verification: an exited Windows root cannot identify surviving children.
+    return (job.windowsCleanup ??= stopProcessTree(pid).catch((error) => {
+      job.cleanupFailed = true
+      throw error
+    }))
   }
 
   private id(binding: TerminalBinding): string {
@@ -285,16 +293,31 @@ export class WorktreeSetupService {
       child.once('error', reject)
       child.once('exit', () => {
         // Clean up the owned group before waiting for inherited output pipes to close.
-        cleanup = child.pid
-          ? stopProcessTree(child.pid).catch((error) => {
-              job.cleanupFailed = true
-              this.append(job, `\n子进程清理失败，请点击停止重试：${String(error)}\n`)
-            })
-          : Promise.resolve()
+        const pid = child.pid
+        if (!pid) return
+        cleanup = this.terminate(job, pid)
+          .catch((error) => {
+            if (isWindows) throw error
+            return stopProcessTree(pid)
+          })
+          .catch((error) => {
+            job.cleanupFailed = true
+            this.append(job, `\n子进程清理失败：${String(error)}\n`)
+            // Descendants may still own the pipes. Finish reporting without releasing the lock.
+            child.stdout.destroy()
+            child.stderr.destroy()
+          })
       })
       child.once('close', (code, signal) => {
         void cleanup.then(() => {
-          if (job.cleanupFailed) reject(new Error('子进程清理未完成。'))
+          if (job.cleanupFailed)
+            reject(
+              new Error(
+                isWindows
+                  ? '子进程清理未完成，请检查残留进程；工作树删除已被阻止。'
+                  : '子进程清理未完成，请退出 Cota 重试清理后再移除工作树。',
+              ),
+            )
           else if (code === 0 && !job.cancelled) resolve()
           else reject(new Error(`初始化命令退出：${signal || code}。`))
         })

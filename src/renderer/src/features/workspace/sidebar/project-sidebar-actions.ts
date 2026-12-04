@@ -1,8 +1,4 @@
-import type {
-  ProjectWorkspace,
-  WorkspaceTarget,
-  WorktreeState,
-} from '../../../../../shared/contracts'
+import type { ProjectWorkspace, WorktreeState } from '../../../../../shared/contracts'
 
 export interface ProjectSidebarActions {
   rememberMenuTrigger: (trigger: HTMLElement | null) => void
@@ -17,6 +13,5 @@ export interface ProjectSidebarActions {
   removeProject: (projectPath: string) => void
   removeWorkspace: (workspace: ProjectWorkspace) => void
   createWorktree: (projectPath: string) => void
-  configureWorktree: (projectPath: string) => void
-  initializeWorktree: (target: WorkspaceTarget) => void
+  openProjectSettings: (projectPath: string) => void
 }

@@ -186,7 +186,12 @@ if (!app.requestSingleInstanceLock()) {
       })
       nativeTheme.themeSource = config.snapshot().preferences.theme
       worktrees = new WorktreeManager(config, paths.worktrees)
-      worktreeSetups = new WorktreeSetupService(config, worktrees, paths.worktreeSetups)
+      worktreeSetups = new WorktreeSetupService(
+        config,
+        worktrees,
+        paths.worktreeSetups,
+        (message) => renderer.warn(message),
+      )
       const desktopNotifications = createDesktopNotifications({
         config,
         renderer,

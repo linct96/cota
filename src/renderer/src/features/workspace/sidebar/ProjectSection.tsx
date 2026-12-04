@@ -1,6 +1,14 @@
 import { memo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { Folder, FolderOpen, GitFork, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
+import {
+  Folder,
+  FolderOpen,
+  GitFork,
+  MoreHorizontal,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react'
 import { currentWorkspace, useWorkspace } from '@/state/workspace'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -108,6 +116,24 @@ export const ProjectSection = memo(function ProjectSection({
             </TooltipContent>
           </Tooltip>
         )}
+        <Tooltip>
+          <TooltipTrigger
+            render={<Button variant="project" size="icon-sm" />}
+            className={cn(
+              'project-settings-button shrink-0 bg-transparent text-inherit hover:bg-transparent hover:text-inherit active:bg-transparent',
+              activeWorkspace?.projectPath !== path &&
+                'invisible focus-visible:visible group-hover/folder:visible group-has-data-popup-open/folder:visible',
+            )}
+            aria-label={`${folderName(path)} 项目配置`}
+            disabled={!state.ready || !!state.removingWorkspace}
+            onClick={() => actions.openProjectSettings(path)}
+          >
+            <SlidersHorizontal className="project-settings-icon size-3.5" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="project-settings-tooltip">
+            项目配置
+          </TooltipContent>
+        </Tooltip>
         <DropdownMenu modal={false}>
           <Tooltip>
             <TooltipTrigger
@@ -196,15 +222,6 @@ export const ProjectSection = memo(function ProjectSection({
               >
                 新建工作区
               </DropdownMenuItem>
-              {state.worktreeScans[path]?.repository.status === 'ready' && (
-                <DropdownMenuItem
-                  className="project-worktree-setup-item"
-                  disabled={!state.ready || !!state.removingWorkspace}
-                  onClick={() => actions.configureWorktree(path)}
-                >
-                  工作树初始化配置
-                </DropdownMenuItem>
-              )}
               <DropdownMenuItem
                 variant="destructive"
                 className="project-delete-item"

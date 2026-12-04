@@ -256,7 +256,8 @@ export class WorktreeRemoval {
       this.removalCount++
       try {
         this.access.config.assertWritable()
-        if (this.initializing.has(record.id)) throw new Error('请先停止工作区初始化，再移除关联。')
+        if (this.initializing.has(record.id))
+          throw new Error('工作树正在初始化，请等待完成后再移除关联。')
         if (JSON.stringify(this.registered(record.id)) !== JSON.stringify(record))
           throw new WorktreeError('REPOSITORY_UNAVAILABLE', '登记已改变，请重新扫描。')
         if (!(await options.confirm())) return false

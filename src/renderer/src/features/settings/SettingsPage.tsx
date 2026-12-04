@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import { useSearch } from '@tanstack/react-router'
-import { Search, X } from 'lucide-react'
+import { Folder, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import {
@@ -19,23 +19,77 @@ import {
 import { LoadingContent } from '@/components/LoadingContent'
 import { useWorkspace } from '@/state/workspace'
 import { useLeftPanel } from '@/state/left-panel-store'
-import { cn } from '@/lib/utils'
+import { abbreviateHomePath, cn, folderName } from '@/lib/utils'
 import { SETTING_COMPONENTS, SETTING_GROUPS } from '@/features/settings/settings-sections'
+import { ProjectSettings } from '@/features/settings/sections/ProjectSettings'
+
+const PROJECT_CATEGORY_PREFIX = 'project:'
+
+function projectCategoryId(path: string) {
+  return `${PROJECT_CATEGORY_PREFIX}${path}`
+}
+
+function projectPathFromCategory(category: string) {
+  return category.startsWith(PROJECT_CATEGORY_PREFIX)
+    ? category.slice(PROJECT_CATEGORY_PREFIX.length)
+    : undefined
+}
 
 export function SettingsPage() {
-  const { section } = useSearch({ from: '/settings' })
+  const { section, project } = useSearch({ from: '/settings' })
   const ready = useWorkspace((state) => state.ready)
+  const projects = useWorkspace((state) => state.projects)
   const leftPanelOpen = useLeftPanel((state) => state.open)
-  const [activeCategory, setActiveCategory] = useState<string>(section || 'general')
-  const [prevSection, setPrevSection] = useState(section)
-  if (section !== prevSection) {
-    setPrevSection(section)
-    if (section) setActiveCategory(section)
+
+  const initialCategory =
+    section === 'project'
+      ? project
+        ? projectCategoryId(project)
+        : projects[0]
+          ? projectCategoryId(projects[0])
+          : 'general'
+      : section || 'general'
+
+  const [activeCategory, setActiveCategory] = useState<string>(initialCategory)
+  const [prevSearch, setPrevSearch] = useState({ section, project })
+  if (section !== prevSearch.section || project !== prevSearch.project) {
+    setPrevSearch({ section, project })
+    if (section === 'project') {
+      const target = project || projects[0]
+      if (target) setActiveCategory(projectCategoryId(target))
+    } else if (section) {
+      setActiveCategory(section)
+    }
   }
+
   const [search, setSearch] = useState('')
   const titleId = useId()
   const searchInput = useRef<HTMLInputElement>(null)
   const navRef = useRef<HTMLElement>(null)
+
+  const selectedProjectPath = projectPathFromCategory(activeCategory)
+  const resolvedProjectPath =
+    selectedProjectPath && projects.includes(selectedProjectPath)
+      ? selectedProjectPath
+      : selectedProjectPath
+        ? projects[0]
+        : undefined
+  const effectiveCategory = selectedProjectPath
+    ? resolvedProjectPath
+      ? projectCategoryId(resolvedProjectPath)
+      : 'general'
+    : activeCategory
+
+  const filteredProjects = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    if (!query) return projects
+    const tokens = query.split(/\s+/)
+    return projects.filter((path) => {
+      const haystack =
+        `项目配置 ${folderName(path)} ${path} 工作树 worktree 初始化 setup 快捷命令 quick command`.toLowerCase()
+      return tokens.every((token) => haystack.includes(token))
+    })
+  }, [projects, search])
 
   const filteredGroups = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -51,14 +105,47 @@ export function SettingsPage() {
     })).filter((group) => group.items.length > 0)
   }, [search])
 
-  const filteredItems = useMemo(
-    () => filteredGroups.flatMap((group) => group.items),
-    [filteredGroups],
+  const filteredIds = useMemo(
+    () => [
+      ...filteredGroups.flatMap((group) => group.items.map((item) => item.id)),
+      ...filteredProjects.map(projectCategoryId),
+    ],
+    [filteredGroups, filteredProjects],
   )
+
   const activeItem = SETTING_GROUPS.flatMap((group) => group.items).find(
-    (item) => item.id === activeCategory,
+    (item) => item.id === effectiveCategory,
   )
-  const SettingContent = SETTING_COMPONENTS[activeCategory]
+  const SettingContent = SETTING_COMPONENTS[effectiveCategory]
+  const activeLabel = resolvedProjectPath
+    ? folderName(resolvedProjectPath)
+    : (activeItem?.label ?? '设置')
+
+  function handleNavKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    if (
+      event.key !== 'ArrowDown' &&
+      event.key !== 'ArrowUp' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    )
+      return
+    const buttons = Array.from(
+      navRef.current?.querySelectorAll<HTMLButtonElement>('.settings-nav-button') ?? [],
+    )
+    const currentIndex = buttons.indexOf(event.currentTarget)
+    if (currentIndex === -1 || buttons.length === 0) return
+    event.preventDefault()
+    let nextIndex = currentIndex
+    if (event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % buttons.length
+    else if (event.key === 'ArrowUp')
+      nextIndex = (currentIndex - 1 + buttons.length) % buttons.length
+    else if (event.key === 'Home') nextIndex = 0
+    else nextIndex = buttons.length - 1
+    const nextButton = buttons.at(nextIndex)
+    nextButton?.focus()
+    nextButton?.click()
+    nextButton?.scrollIntoView({ block: 'nearest' })
+  }
 
   return (
     <SidebarProvider
@@ -102,23 +189,23 @@ export function SettingsPage() {
                   setSearch('')
                   return
                 }
-                if (event.key === 'ArrowDown' && filteredItems.length > 0) {
+                if (event.key === 'ArrowDown' && filteredIds.length > 0) {
                   event.preventDefault()
-                  const targetId = filteredItems.some((item) => item.id === activeCategory)
-                    ? activeCategory
-                    : filteredItems[0].id
+                  const targetId = filteredIds.includes(effectiveCategory)
+                    ? effectiveCategory
+                    : filteredIds[0]
                   setActiveCategory(targetId)
                   const targetButton = navRef.current?.querySelector<HTMLButtonElement>(
-                    `[data-setting-id="${targetId}"]`,
+                    `[data-setting-id="${CSS.escape(targetId)}"]`,
                   )
                   targetButton?.focus()
                   targetButton?.scrollIntoView({ block: 'nearest' })
                   return
                 }
-                if (event.key === 'Enter' && filteredItems.length > 0) {
+                if (event.key === 'Enter' && filteredIds.length > 0) {
                   event.preventDefault()
-                  if (!filteredItems.some((item) => item.id === activeCategory)) {
-                    setActiveCategory(filteredItems[0].id)
+                  if (!filteredIds.includes(effectiveCategory)) {
+                    setActiveCategory(filteredIds[0])
                   }
                 }
               }}
@@ -165,38 +252,11 @@ export function SettingsPage() {
                           <SidebarMenuButton
                             type="button"
                             data-setting-id={item.id}
-                            isActive={activeCategory === item.id}
-                            aria-current={activeCategory === item.id ? 'page' : undefined}
+                            isActive={effectiveCategory === item.id}
+                            aria-current={effectiveCategory === item.id ? 'page' : undefined}
                             aria-controls={`${titleId}-detail`}
                             onClick={() => setActiveCategory(item.id)}
-                            onKeyDown={(event) => {
-                              if (
-                                event.key !== 'ArrowDown' &&
-                                event.key !== 'ArrowUp' &&
-                                event.key !== 'Home' &&
-                                event.key !== 'End'
-                              )
-                                return
-                              const buttons = Array.from(
-                                navRef.current?.querySelectorAll<HTMLButtonElement>(
-                                  '.settings-nav-button',
-                                ) ?? [],
-                              )
-                              const currentIndex = buttons.indexOf(event.currentTarget)
-                              if (currentIndex === -1 || buttons.length === 0) return
-                              event.preventDefault()
-                              let nextIndex = currentIndex
-                              if (event.key === 'ArrowDown')
-                                nextIndex = (currentIndex + 1) % buttons.length
-                              else if (event.key === 'ArrowUp')
-                                nextIndex = (currentIndex - 1 + buttons.length) % buttons.length
-                              else if (event.key === 'Home') nextIndex = 0
-                              else nextIndex = buttons.length - 1
-                              const nextButton = buttons.at(nextIndex)
-                              nextButton?.focus()
-                              nextButton?.click()
-                              nextButton?.scrollIntoView({ block: 'nearest' })
-                            }}
+                            onKeyDown={handleNavKeyDown}
                             className="settings-nav-button"
                           >
                             <Icon className="settings-nav-item-icon" aria-hidden="true" />
@@ -210,7 +270,41 @@ export function SettingsPage() {
               </SidebarGroup>
             ))}
 
-            {!filteredGroups.length && (
+            {filteredProjects.length > 0 && (
+              <SidebarGroup className="settings-group settings-projects-group shrink-0">
+                <SidebarGroupLabel className="settings-group-title">项目配置</SidebarGroupLabel>
+                <SidebarGroupContent className="settings-group-content">
+                  <SidebarMenu className="settings-group-items">
+                    {filteredProjects.map((path) => {
+                      const categoryId = projectCategoryId(path)
+                      const isActive = effectiveCategory === categoryId
+                      return (
+                        <SidebarMenuItem key={path} className="settings-nav-item">
+                          <SidebarMenuButton
+                            type="button"
+                            data-setting-id={categoryId}
+                            isActive={isActive}
+                            aria-current={isActive ? 'page' : undefined}
+                            aria-controls={`${titleId}-detail`}
+                            title={abbreviateHomePath(path)}
+                            onClick={() => setActiveCategory(categoryId)}
+                            onKeyDown={handleNavKeyDown}
+                            className="settings-nav-button settings-project-nav-button"
+                          >
+                            <Folder className="settings-nav-item-icon" aria-hidden="true" />
+                            <span className="settings-nav-item-label truncate">
+                              {folderName(path)}
+                            </span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      )
+                    })}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            )}
+
+            {!filteredIds.length && (
               <Empty className="settings-search-empty rounded-none px-4 py-8 text-app-muted-foreground">
                 <EmptyHeader className="settings-search-empty-header">
                   <EmptyTitle className="settings-search-empty-title text-xs font-medium text-foreground">
@@ -241,24 +335,27 @@ export function SettingsPage() {
       {/* 右侧：设置详情内容区 */}
       <main
         id={`${titleId}-detail`}
-        key={activeCategory}
+        key={effectiveCategory}
         className="settings-detail-pane flex min-w-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-gutter:stable]"
-        aria-label={activeItem ? `${activeItem.label}设置` : '设置详情'}
+        aria-label={`${activeLabel}设置`}
       >
         <div className="settings-detail-container mx-auto flex min-h-full w-full max-w-3xl shrink-0 flex-col px-8 pt-6 pb-16 text-xs/relaxed">
           <LoadingContent
             pending={!ready}
-            label={`${activeItem?.label ?? '设置'}配置读取中...`}
+            label={`${activeLabel}配置读取中...`}
             loadingHeader={
               <div className="settings-loading-heading mb-5 border-b pb-4">
-                <h1 className="settings-loading-title settings-page-title">
-                  {activeItem?.label ?? '设置'}
-                </h1>
+                <h1 className="settings-loading-title settings-page-title">{activeLabel}</h1>
               </div>
             }
             showLabel
           >
-            {ready && <SettingContent />}
+            {ready &&
+              (resolvedProjectPath ? (
+                <ProjectSettings projectPath={resolvedProjectPath} />
+              ) : (
+                <SettingContent />
+              ))}
           </LoadingContent>
         </div>
       </main>

@@ -173,6 +173,31 @@ describe('Git IPC trust boundaries', () => {
     expect(mocks.gitCompare).toHaveBeenCalledExactlyOnceWith(path, compareRequest)
   })
 
+  it('starts a selected rule only for the new worktree, without a second confirmation', async () => {
+    const input = { projectPath: path, name: 'Feature', branchName: 'feature', baseRef: 'main' }
+    const created = { workspace: { projectPath: path, id: randomUUID() } }
+    const rule = { id: 'dev', name: '开发环境', command: 'echo ready', copyFiles: [] }
+    const createWorktree = mocks.handlers.get('git:create-worktree')!
+    mocks.createWorktree.mockResolvedValueOnce(created).mockResolvedValueOnce(created)
+
+    expect(await createWorktree(event, input)).toEqual({ ok: true, value: created })
+    expect(mocks.startWorktreeSetup).not.toHaveBeenCalled()
+
+    mocks.startWorktreeSetup.mockRejectedValueOnce(new Error('初始化规则已改变'))
+    expect(await createWorktree(event, { ...input, setupRule: rule })).toEqual({
+      ok: true,
+      value: { ...created, setupError: '初始化规则已改变' },
+    })
+    expect(mocks.startWorktreeSetup).toHaveBeenCalledExactlyOnceWith(
+      { projectPath: path, workspaceId: created.workspace.id },
+      rule,
+      expect.any(Function),
+    )
+    expect(mocks.contents.send.mock.calls.some(([channel]) => channel === 'app:confirm')).toBe(
+      false,
+    )
+  })
+
   it('preserves structured partial-success diagnostics without exposing command stderr or cause', async () => {
     const details = {
       operationId: 'test-operation',

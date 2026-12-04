@@ -70,7 +70,7 @@ export function registerWorkspaceIPC(deps: {
             (record) => record.projectPath === projectPath && worktrees.initializing.has(record.id),
           )
         )
-          throw new Error('请先停止项目中的工作树初始化，再移除项目。')
+          throw new Error('项目中有工作树正在初始化，请等待完成后再移除项目。')
         manager.assertConnection(generation)
         await manager.request('closeProject', [projectPath])
         await config.removeProject(projectPath)
@@ -176,25 +176,12 @@ export function registerWorkspaceIPC(deps: {
   })
   handle('git:inspect-repository', (path: string) => worktrees.inspectRepository(path))
   handle('git:list-worktrees', (path: string) => worktrees.listWorktrees(path))
-  handle('worktree-setup:config', (path: string) => worktreeSetups.definition(path))
+  handle('worktree-setup:config', (path: string) => worktreeSetups.rules(path))
   handle('worktree-setup:save-config', (path: string, value: unknown) => {
     assertLifecycle()
-    worktreeSetups.definition(path)
+    worktreeSetups.rules(path)
     return config.saveWorktreeSetup(path, value)
   })
-  handle('worktree-setup:inspect', (target: WorkspaceTarget) => worktreeSetups.inspect(target))
-  handle('worktree-setup:start', (target: WorkspaceTarget, definition: unknown) => {
-    assertLifecycle()
-    if (lifecycle.removingWorkspace) throw new Error('工作区正在关闭。')
-    return worktreeSetups.start(
-      target,
-      definition,
-      (description) =>
-        renderer.confirm({ title: '初始化工作树？', description, confirmLabel: '执行初始化' }),
-      assertLifecycle,
-    )
-  })
-  handle('worktree-setup:stop', (target: WorkspaceTarget) => worktreeSetups.stop(target))
   handle('git:plan-worktree', (input: unknown) => {
     assertLifecycle()
     return worktrees.planWorktree(input)
@@ -210,7 +197,18 @@ export function registerWorkspaceIPC(deps: {
   handle('git:create-worktree', (input: unknown) => {
     assertLifecycle()
     return git.withBranchInvalidation(
-      () => worktrees.createWorktree(input),
+      async () => {
+        const result = await worktrees.createWorktree(input)
+        const setupRule = (input as { setupRule?: unknown }).setupRule
+        if (setupRule === undefined) return result
+        const { projectPath, id: workspaceId } = result.workspace
+        try {
+          await worktreeSetups.start({ projectPath, workspaceId }, setupRule, assertLifecycle)
+        } catch (error) {
+          return { ...result, setupError: error instanceof Error ? error.message : String(error) }
+        }
+        return result
+      },
       input &&
         typeof input === 'object' &&
         'projectPath' in input &&

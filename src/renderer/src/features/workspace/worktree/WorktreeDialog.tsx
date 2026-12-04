@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { useGitBranches } from '@/state/git-branches-store'
 import { z } from 'zod'
-import type { WorktreeSetupConfig } from '../../../../../shared/worktree-setup'
+import type { WorktreeSetupRule } from '../../../../../shared/worktree-setup'
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { worktreeFormSchema } from '@/features/workspace/worktree/schemas'
 import { unwrap } from '../../../../../shared/contracts'
-import type { WorkspaceTarget, WorktreePlan } from '../../../../../shared/contracts'
+import type { WorktreePlan } from '../../../../../shared/contracts'
 import { worktreeBranchSegment } from '../../../../../shared/worktree-names'
 import { useWorkspace } from '@/state/workspace'
 import { Button } from '@/components/ui/button'
@@ -16,9 +17,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   Select,
   SelectContent,
@@ -28,18 +28,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-export function WorktreeDialog({
-  projectPath,
-  close,
-  initialized,
-}: {
-  projectPath: string
-  close: () => void
-  initialized: (target: WorkspaceTarget, error?: string) => void
-}) {
+const NO_SETUP_RULE = ':none'
+
+export function WorktreeDialog({ projectPath, close }: { projectPath: string; close: () => void }) {
   const [open, setOpen] = useState(true)
-  const setupResult = useRef<{ target: WorkspaceTarget; error?: string } | undefined>(undefined)
-  const [setupConfig, setSetupConfig] = useState<WorktreeSetupConfig>()
+  const [setupRules, setSetupRules] = useState<WorktreeSetupRule[]>()
   const [setupError, setSetupError] = useState<string>()
   const [branchPrefix, setBranchPrefix] = useState('')
   const [suggestionAttempt, setSuggestionAttempt] = useState(0)
@@ -58,9 +51,9 @@ export function WorktreeDialog({
   const nameEdited = useRef(false)
   const baseEdited = useRef(false)
   const form = useForm({
-    defaultValues: { name: '', baseRef: '', initialize: false },
-    validationLogic: revalidateLogic({ mode: 'blur' }),
-    validators: { onDynamic: worktreeFormSchema.extend({ initialize: z.boolean() }) },
+    defaultValues: { name: '', baseRef: '', setupRuleId: NO_SETUP_RULE },
+    validationLogic: revalidateLogic({ mode: 'change' }),
+    validators: { onDynamic: worktreeFormSchema.extend({ setupRuleId: z.string() }) },
     onSubmit: async ({ value }) => {
       const branchName = `${branchPrefix}/${worktreeBranchSegment(value.name)}`
       if (
@@ -83,16 +76,13 @@ export function WorktreeDialog({
           branchName,
           baseRef: value.baseRef,
           planId: plan.id,
+          setupRule:
+            value.setupRuleId === NO_SETUP_RULE
+              ? undefined
+              : setupRules?.find((rule) => rule.id === value.setupRuleId),
         })
-        if (value.initialize && setupConfig) {
-          const workspaceTarget = { projectPath, workspaceId: result.workspace.id }
-          let setupFailure: string | undefined
-          try {
-            unwrap(await window.desktop.startWorktreeSetup(workspaceTarget, setupConfig))
-          } catch (failure) {
-            setupFailure = failure instanceof Error ? failure.message : String(failure)
-          }
-          setupResult.current = { target: workspaceTarget, error: setupFailure }
+        if (result.setupError) {
+          toast.error('工作树已创建，但无法启动初始化', { description: result.setupError })
         }
         setOpen(false)
       } catch (failure) {
@@ -105,15 +95,15 @@ export function WorktreeDialog({
   })
   useEffect(() => {
     let disposed = false
-    form.reset({ name: '', baseRef: '', initialize: false })
+    form.reset({ name: '', baseRef: '', setupRuleId: NO_SETUP_RULE })
     void window.desktop
       .worktreeSetupConfig(projectPath)
       .then(unwrap)
       .then((value) => {
-        if (!disposed) setSetupConfig(value)
+        if (!disposed) setSetupRules(value)
       })
       .catch((failure) => {
-        if (!disposed) setSetupError(failure.message)
+        if (!disposed) setSetupError(failure instanceof Error ? failure.message : String(failure))
       })
     return () => {
       disposed = true
@@ -125,6 +115,11 @@ export function WorktreeDialog({
   }, [resource.references, currentBranch, form])
   const name = useStore(form.store, (state) => state.values.name)
   const baseRef = useStore(form.store, (state) => state.values.baseRef)
+  const setupRuleId = useStore(form.store, (state) => state.values.setupRuleId)
+  const selectedRule =
+    setupRuleId && setupRuleId !== NO_SETUP_RULE
+      ? setupRules?.find((rule) => rule.id === setupRuleId)
+      : undefined
   const pending = useStore(form.store, (state) => state.isSubmitting) || checkingPlan
   const branchSegment = worktreeBranchSegment(name)
   const branchName = branchPrefix && branchSegment ? `${branchPrefix}/${branchSegment}` : ''
@@ -179,11 +174,7 @@ export function WorktreeDialog({
         else setOpen(next)
       }}
       onOpenChangeComplete={(next) => {
-        if (!next) {
-          close()
-          if (setupResult.current)
-            initialized(setupResult.current.target, setupResult.current.error)
-        }
+        if (!next) close()
       }}
     >
       <DialogContent className="worktree-create-dialog" showCloseButton={false}>
@@ -222,9 +213,7 @@ export function WorktreeDialog({
                       disabled={pending}
                       onBlur={field.handleBlur}
                       aria-invalid={invalid}
-                      aria-describedby={
-                        invalid ? 'worktree-name-hint worktree-name-error' : 'worktree-name-hint'
-                      }
+                      aria-describedby={invalid ? 'worktree-name-error' : undefined}
                       onChange={(event) => {
                         nameEdited.current = true
                         field.handleChange(event.target.value)
@@ -232,9 +221,6 @@ export function WorktreeDialog({
                         if (branchPrefix) setError(undefined)
                       }}
                     />
-                    <FieldDescription id="worktree-name-hint" className="worktree-name-hint">
-                      分支名将随名称同步更新。
-                    </FieldDescription>
                     {invalid && (
                       <FieldError id="worktree-name-error" errors={field.state.meta.errors} />
                     )}
@@ -303,44 +289,68 @@ export function WorktreeDialog({
                 )
               }}
             </form.Field>
-            {setupConfig && (setupConfig.command || setupConfig.copyFiles.length > 0) && (
-              <form.Field name="initialize">
-                {(field) => (
-                  <Field
-                    className="worktree-initialize-field flex-row items-start"
-                    data-disabled={pending}
+            <form.Field name="setupRuleId">
+              {(field) => (
+                <Field className="worktree-setup-rule-field" data-disabled={pending}>
+                  <FieldLabel className="worktree-setup-rule-label" htmlFor="worktree-setup-rule">
+                    初始化规则（可选）
+                  </FieldLabel>
+                  <Select
+                    name={field.name}
+                    value={setupRules?.length ? field.state.value : null}
+                    disabled={pending}
+                    onValueChange={(value) => {
+                      if (value !== null) field.handleChange(value)
+                    }}
                   >
-                    <Checkbox
-                      className="worktree-initialize-checkbox"
-                      id="worktree-initialize"
-                      checked={field.state.value}
-                      disabled={pending}
+                    <SelectTrigger
+                      className="worktree-setup-rule-select w-full"
+                      id="worktree-setup-rule"
                       onBlur={field.handleBlur}
-                      onCheckedChange={(value) => field.handleChange(value === true)}
-                      aria-describedby="worktree-initialize-hint"
-                    />
-                    <div className="worktree-initialize-content flex flex-col gap-1">
-                      <FieldLabel
-                        className="worktree-initialize-label"
-                        htmlFor="worktree-initialize"
-                      >
-                        创建后初始化环境
-                      </FieldLabel>
-                      <FieldDescription
-                        className="worktree-initialize-hint"
-                        id="worktree-initialize-hint"
-                      >
-                        创建工作树后执行初始化。
-                      </FieldDescription>
-                    </div>
-                  </Field>
-                )}
-              </form.Field>
-            )}
+                    >
+                      <SelectValue className="worktree-setup-rule-value">
+                        {(value) => {
+                          if (value === null) return '选择初始化规则'
+                          if (value === NO_SETUP_RULE) return '不初始化'
+                          return setupRules?.find((rule) => rule.id === value)?.name || '不初始化'
+                        }}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent className="worktree-setup-rule-options">
+                      <SelectGroup className="worktree-setup-rule-group">
+                        {setupRules?.length ? (
+                          <>
+                            <SelectItem
+                              className="worktree-setup-rule-option"
+                              value={NO_SETUP_RULE}
+                            >
+                              不初始化
+                            </SelectItem>
+                            {setupRules.map((rule) => (
+                              <SelectItem
+                                className="worktree-setup-rule-option"
+                                key={rule.id}
+                                value={rule.id}
+                              >
+                                {rule.name}
+                              </SelectItem>
+                            ))}
+                          </>
+                        ) : (
+                          <SelectItem className="worktree-setup-rule-empty" value="" disabled>
+                            {!setupRules && !setupError ? '正在读取初始化规则…' : '无数据'}
+                          </SelectItem>
+                        )}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+            </form.Field>
           </FieldGroup>
           {setupError && (
             <p className="worktree-initialize-unavailable text-sm text-muted-foreground">
-              暂时无法读取初始化配置：{setupError}。仍可创建，之后从工作区菜单初始化。
+              暂时无法读取初始化规则：{setupError}
             </p>
           )}
           {(repositoryError || error) && (
@@ -391,7 +401,7 @@ export function WorktreeDialog({
               type="submit"
               disabled={pending || !validPlan || !!repositoryError}
             >
-              创建
+              {selectedRule ? '创建并初始化' : '创建'}
             </Button>
           </DialogFooter>
         </form>

@@ -29,12 +29,21 @@ const settingsRoute = createRoute({
   path: '/settings',
   validateSearch: (
     search: Record<string, unknown>,
-  ): { section?: 'open-with' | 'quick-commands' | 'source-control' } =>
-    search.section === 'open-with' ||
-    search.section === 'quick-commands' ||
-    search.section === 'source-control'
+  ): {
+    section?: 'open-with' | 'quick-commands' | 'source-control' | 'project'
+    project?: string
+  } => {
+    if (search.section === 'project') {
+      return typeof search.project === 'string' && search.project
+        ? { section: 'project', project: search.project }
+        : { section: 'project' }
+    }
+    return search.section === 'open-with' ||
+      search.section === 'quick-commands' ||
+      search.section === 'source-control'
       ? { section: search.section }
-      : {},
+      : {}
+  },
   component: lazyRouteComponent(() => import('@/features/settings/SettingsPage'), 'SettingsPage'),
 })
 

@@ -167,17 +167,6 @@ export const WorkspaceItem = memo(function WorkspaceItem({
               (workspace.kind === 'git-worktree' && scanEntry?.status !== 'ready')
             }
           />
-          {workspace.kind === 'git-worktree' && (
-            <ContextMenuItem
-              className="workspace-initialize-item"
-              disabled={!state.ready || !!state.removingWorkspace || scanEntry?.status !== 'ready'}
-              onClick={() =>
-                actions.initializeWorktree({ projectPath: path, workspaceId: workspace.id })
-              }
-            >
-              初始化环境 / 查看日志
-            </ContextMenuItem>
-          )}
           <ContextMenuItem
             disabled={!!state.removingWorkspace}
             className="workspace-edit-item"

@@ -146,6 +146,7 @@ const mocks = vi.hoisted(() => {
     inspectRepository: vi.fn(),
     listWorktrees: vi.fn(),
     createWorktree: vi.fn(),
+    startWorktreeSetup: vi.fn(),
     scanWorktrees: vi.fn(),
     saveWorkspaceClosure: vi.fn(),
     withTerminalTarget: vi.fn(),
@@ -245,6 +246,13 @@ vi.mock('../../../src/main/git/worktrees/manager', () => ({
     withTerminalTarget = mocks.withTerminalTarget
     initializing = new Set<string>()
     removing = false
+  },
+}))
+vi.mock('../../../src/main/git/worktrees/setup', () => ({
+  WorktreeSetupService: class {
+    start = mocks.startWorktreeSetup
+    running = false
+    close = vi.fn().mockResolvedValue(undefined)
   },
 }))
 vi.mock('../../../src/main/code-hosting/service', () => ({

@@ -1,5 +1,5 @@
 import type { CodeHostingAPI, HostingFailure, PendingHostedReview } from './code-hosting'
-import type { WorktreeSetupConfig, WorktreeSetupSnapshot } from './worktree-setup'
+import type { WorktreeSetupRule } from './worktree-setup'
 import type { WorkspacePortSnapshot } from './workspace-ports'
 import type {
   FileAction,
@@ -110,7 +110,7 @@ export interface AppConfig {
   layout?: WorkspaceLayout
   worktreeRecords: WorktreeRecord[]
   worktreeNameHistory?: Record<string, string[]>
-  worktreeSetups?: Record<string, WorktreeSetupConfig>
+  worktreeSetups?: Record<string, WorktreeSetupRule[]>
   codeHostingPendingCreates?: (string | PendingHostedReview)[]
 }
 
@@ -237,10 +237,16 @@ export interface CreateWorktreeInput {
   baseRef: string
 }
 
+export interface CreateWorktreeRequest extends CreateWorktreeInput {
+  planId?: string
+  setupRule?: WorktreeSetupRule
+}
+
 export interface CreateWorktreeResult {
   worktree: GitWorktreeInfo
   record: WorktreeRecord
   workspace: ProjectWorkspace
+  setupError?: string
 }
 
 export interface WorktreePlan extends CreateWorktreeInput {
@@ -573,24 +579,16 @@ export interface DesktopAPI {
   planGitWorktree: (input: CreateWorktreeInput) => Promise<Result<WorktreePlan>>
   suggestWorktreeName: (path: string) => Promise<Result<WorktreeNameSuggestion>>
   scanWorktrees: (path: string) => Promise<Result<WorktreeScan>>
-  createGitWorktree: (
-    input: CreateWorktreeInput & { planId?: string },
-  ) => Promise<Result<CreateWorktreeResult>>
+  createGitWorktree: (input: CreateWorktreeRequest) => Promise<Result<CreateWorktreeResult>>
   linkGitWorktree: (path: string, worktreePath: string) => Promise<Result<CreateWorktreeResult>>
   inspectWorktreeRemoval: (id: string) => Promise<Result<WorktreeRemovalCheck>>
   removeGitWorktree: (id: string, deleteBranch: boolean) => Promise<Result<RemoveWorktreeResult>>
   unlinkGitWorktree: (id: string) => Promise<Result<boolean>>
-  worktreeSetupConfig: (projectPath: string) => Promise<Result<WorktreeSetupConfig>>
+  worktreeSetupConfig: (projectPath: string) => Promise<Result<WorktreeSetupRule[]>>
   saveWorktreeSetupConfig: (
     projectPath: string,
-    value: WorktreeSetupConfig,
+    value: WorktreeSetupRule[],
   ) => Promise<Result<void>>
-  inspectWorktreeSetup: (target: WorkspaceTarget) => Promise<Result<WorktreeSetupSnapshot>>
-  startWorktreeSetup: (
-    target: WorkspaceTarget,
-    definition: WorktreeSetupConfig,
-  ) => Promise<Result<boolean>>
-  stopWorktreeSetup: (target: WorkspaceTarget) => Promise<Result<void>>
   workspacePath: (target: WorkspaceTarget) => Promise<Result<string>>
   listWorkspaceOpeners: () => Promise<Result<WorkspaceOpener[]>>
   getWorkspaceOpenerIcons: (ids: string[]) => Promise<Result<Record<string, string>>>

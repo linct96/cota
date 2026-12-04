@@ -3,7 +3,7 @@ import type {
   AgentProvider,
   AgentSession,
   AgentUpdate,
-  CreateWorktreeInput,
+  CreateWorktreeRequest,
   CreateWorktreeResult,
   Preferences,
   ProjectWorkspace,
@@ -81,7 +81,7 @@ export interface WorkspaceState {
   orphanSessions: TerminalSession[]
   creatingWorktree: boolean
   createGitWorktree: (
-    input: CreateWorktreeInput & { planId: string },
+    input: CreateWorktreeRequest & { planId: string },
   ) => Promise<CreateWorktreeResult>
   refreshWorktrees: (path: string) => Promise<void>
   removeWorktree: (id: string, deleteBranch?: boolean, unlink?: boolean) => Promise<void>

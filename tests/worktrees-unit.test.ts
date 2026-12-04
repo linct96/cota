@@ -13,7 +13,11 @@ import {
   suggestWorktreeName,
   worktreeBranchSegment,
 } from '../src/shared/worktree-names'
-import { setupFileLines, worktreeSetupSchema } from '../src/shared/worktree-setup'
+import {
+  parseWorktreeSetupRules,
+  setupFileLines,
+  worktreeSetupSchema,
+} from '../src/shared/worktree-setup'
 
 describe('NUL-delimited Git worktree parsing', () => {
   it('preserves special paths, detached HEAD, bare, locks and prunable reasons', () => {
@@ -102,6 +106,10 @@ describe('Worktree pure logic and missing Git (no Git required)', () => {
       '.env.local',
       'config/local.json',
     ])
+    expect(parseWorktreeSetupRules({ command: 'pnpm i', copyFiles: ['.env.local'] })).toEqual([
+      { id: 'default', name: '默认初始化', command: 'pnpm i', copyFiles: ['.env.local'] },
+    ])
+    expect(parseWorktreeSetupRules({ command: '', copyFiles: [] })).toEqual([])
   })
   it('reports missing Git without needing an initialized repository', async () => {
     const service = new GitService()
