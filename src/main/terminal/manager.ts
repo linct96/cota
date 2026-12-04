@@ -318,6 +318,14 @@ export class TerminalManager {
     }
   }
 
+  shutdownIfIdle(): boolean {
+    // Exited panes still own scrollback; checking and closing admission must be synchronous.
+    if (this.stopping || this.sessions.size || this.creations.size) return false
+    this.stopping = true
+    this.integration.dispose()
+    return true
+  }
+
   async shutdown(): Promise<void> {
     this.stopping = true
     try {

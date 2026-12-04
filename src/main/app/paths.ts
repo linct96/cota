@@ -1,4 +1,13 @@
 import { join } from 'node:path'
+import { homedir } from 'node:os'
+
+export function appConfigDirectory(packaged: boolean): string {
+  return join(homedir(), packaged ? '.cota' : '.cota-dev')
+}
+
+export function daemonDataDirectory(userData: string): string {
+  return join(userData, 'daemon')
+}
 
 export function accountPaths(configDirectory: string) {
   return {

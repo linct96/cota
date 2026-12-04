@@ -33,7 +33,8 @@
 - `TerminalManager` 持有会话集合和关闭状态；创建、输出及 Agent 集成模块使用同一批会话，不复制运行状态。
 - 视图长期不确认输出时，Host 只解除该视图的挂载并释放它对 PTY 的背压，继续保存屏幕状态。视图重连只取原会话的快照；共享连接故障仍由 Host 重连处理。仍在运行的旧 Host 可接回，但不会主动处理实时输出的确认超时。
 - `HostClient` 将单次请求超时与连接失效分开。断开后，只尝试接回原 Host 并重新挂载会话，不重放操作，也不启动替代 Host。唤醒时使用只读 `hasLive` 探测；健康连接不重建。
-- Host 诊断写在 Electron `userData/terminal-host/` 的 `client.log` 和 `server.log` 中，各自保留一份轮换文件；不写入凭据、终端输入、输出或快照。已运行的旧 Host 仍兼容，但只会有客户端诊断。
+- Terminal Host 的协议版号与构建标识分开。启动及新建前可以更换旧构建，但必须由当前 Host 的 `shutdownIfIdle` 原子确认没有任何保留面板（含已退出面板）或在途创建。新版启动失败时，只有确认失败进程和端点都已清退，才会尝试上一份兼容副本。
+- Host 统一使用 Electron `userData/daemon/`：`runtime.json` 记录进程身份和端点，`builds/` 保存独立运行副本，`client.log` 和 `server.log` 各保留一份轮换文件且不记录终端内容或凭据。macOS 的 `host.sock` 和 `agent.sock` 也默认放在这里；仅当路径过长时，两个 socket 改放 Cota 配置目录的 `daemon/<profile-hash>/`。两处都超限则不启动。Windows 使用命名管道。
 - `CodeHostingService` 持有评审创建锁和持久化防重复保护；`context.ts` 只负责端点发现、账号扫描缓存和上下文代次，预检不替代提交前校验。
 - `validation/index.ts` 是稳定的校验入口；目录内文件直接依赖具体校验模块，避免通过入口反向循环依赖。
 - 主进程可以依赖 `shared/`，但 `shared/` 不依赖主进程；禁止通过渲染进程模块复用业务逻辑。

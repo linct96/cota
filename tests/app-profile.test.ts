@@ -58,6 +58,20 @@ describe('application profile isolation', () => {
     expect(mocks.app.quit).toHaveBeenCalledOnce()
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'prefers daemon and falls back only when the Unix socket path is too long in bytes',
+    () => {
+      const normal = join('/profiles', 'cota')
+      expect(hostDirectory(normal)).toBe(join(normal, 'daemon'))
+      const long = join('/profiles', '终'.repeat(34))
+      const config = '/home/test/.cota-dev'
+      const fallback = hostDirectory(long, config)
+      expect(fallback).toMatch(/^\/home\/test\/\.cota-dev\/daemon\/[a-f0-9]{16}$/)
+      expect(hostDirectory(`${long}-other`, config)).not.toBe(fallback)
+      expect(Buffer.byteLength(join(fallback, 'agent.sock'))).toBeLessThan(104)
+    },
+  )
+
   it('keeps production configuration in home and leaves runtime paths at their defaults', async () => {
     mocks.app.isPackaged = true
     await import('../src/main/index')
