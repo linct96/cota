@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
+import { revalidateLogic, useForm, useSelector } from '@tanstack/react-form'
 import { toast } from 'sonner'
 import { unwrap } from '../../../../../shared/contracts'
 import type { Result, WorkspaceTarget } from '../../../../../shared/contracts'
@@ -108,13 +108,13 @@ export function useHostedReviewCreation({
       }
     },
   })
-  const submitting = useStore(form.store, (state) => state.isSubmitting)
-  const canSubmit = useStore(form.store, (state) => state.canSubmit)
+  const submitting = useSelector(form.store, (state) => state.isSubmitting)
+  const canSubmit = useSelector(form.store, (state) => state.canSubmit)
   const submittingVisible = useLoadingIndicator(submitting)
   const busy = submitting || unlocking
   const fieldsDisabled = busy || !creation
-  const sourceBranch = useStore(form.store, (state) => state.values.sourceBranch)
-  const targetBranch = useStore(form.store, (state) => state.values.targetBranch)
+  const sourceBranch = useSelector(form.store, (state) => state.values.sourceBranch)
+  const targetBranch = useSelector(form.store, (state) => state.values.targetBranch)
   const branchKey = JSON.stringify([sourceBranch, targetBranch])
   const branchesAvailable =
     !!creation &&

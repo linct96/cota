@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { useForm, useStore } from '@tanstack/react-form'
+import { useForm, useSelector } from '@tanstack/react-form'
 import { Combobox as ComboboxPrimitive } from '@base-ui/react/combobox'
 import { Check, GitBranch, GitBranchPlus, Plus, Trash2 } from 'lucide-react'
 import { cn } from 'cn'
@@ -95,8 +95,8 @@ export function SourceControlBranchPicker({
       }
     },
   })
-  const search = useStore(form.store, (state) => state.values.name)
-  const creating = useStore(form.store, (state) => state.isSubmitting)
+  const search = useSelector(form.store, (state) => state.values.name)
+  const creating = useSelector(form.store, (state) => state.isSubmitting)
   const busy = creating || deleting
   const name = search.trim()
   const showCreate =

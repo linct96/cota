@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
+import { revalidateLogic, useForm, useSelector } from '@tanstack/react-form'
 import { openerFormSchema } from '@/features/workspace/open-with/schemas'
 import { abbreviateHomePath } from '@/lib/utils'
 import { ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react'
@@ -69,7 +69,7 @@ export function OpenWithSettings() {
       if (await persist(next, preferredWorkspaceOpener(currentState)?.id)) setDialogOpen(false)
     },
   })
-  const dialogPending = useStore(form.store, (state) => state.isSubmitting) || saving
+  const dialogPending = useSelector(form.store, (state) => state.isSubmitting) || saving
 
   async function persist(
     nextOpeners: WorkspaceOpener[],
