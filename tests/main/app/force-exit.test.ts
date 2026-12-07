@@ -6,6 +6,10 @@ import {
   stopAllAndQuit,
 } from './ipc.fixture'
 import { describe, expect, it, vi } from 'vitest'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+const devConfigDirectory = join(homedir(), '.cota-dev')
 
 async function startApp() {
   vi.resetModules()
@@ -68,7 +72,7 @@ describe('error recovery force exit', () => {
     expect(mocks.exit).not.toHaveBeenCalled()
     expect(mocks.disconnect).not.toHaveBeenCalled()
     await forceExit()
-    expect(mocks.forceStopHost).toHaveBeenCalledWith('/tmp/cota-removal-test')
+    expect(mocks.forceStopHost).toHaveBeenCalledWith('/tmp/cota-removal-test', devConfigDirectory)
     expect(mocks.shutdown).not.toHaveBeenCalled()
     expect(mocks.exit).toHaveBeenCalledExactlyOnceWith(0)
     expect(mocks.forceStopHost.mock.invocationCallOrder.at(-1)).toBeLessThan(
@@ -102,7 +106,7 @@ describe('error recovery force exit', () => {
       expect(mocks.forceStopHost).toHaveBeenCalledOnce()
       finish!()
       expect(await closing).toEqual({ ok: true, value: undefined })
-      expect(mocks.forceStopHost).toHaveBeenCalledWith('/tmp/cota-removal-test')
+      expect(mocks.forceStopHost).toHaveBeenCalledWith('/tmp/cota-removal-test', devConfigDirectory)
       expect(mocks.shutdown).not.toHaveBeenCalled()
       expect(mocks.exit).toHaveBeenCalledExactlyOnceWith(0)
       expect(mocks.forceStopHost.mock.invocationCallOrder.at(-1)).toBeLessThan(
@@ -189,7 +193,10 @@ describe('error recovery force exit', () => {
       finish!()
       expect(await closing).toEqual({ ok: true, value: undefined })
       expect(mocks.exit).toHaveBeenCalledExactlyOnceWith(0)
-      expect(mocks.forceStopHost).toHaveBeenLastCalledWith('/tmp/cota-removal-test')
+      expect(mocks.forceStopHost).toHaveBeenLastCalledWith(
+        '/tmp/cota-removal-test',
+        devConfigDirectory,
+      )
       expect(mocks.shutdown).not.toHaveBeenCalled()
       expect(mocks.disconnect).not.toHaveBeenCalled()
     } finally {
