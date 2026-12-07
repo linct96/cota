@@ -118,14 +118,18 @@ export function installWorkspaceSubscriptions(store: StoreApi<WorkspaceState>) {
   })
   const unsubscribeTabOrder = store.subscribe((state, previous) => {
     if (state.tabs === previous.tabs && state.terminalLayouts === previous.terminalLayouts) return
-    const workspaceIds = new Set([...state.tabs, ...previous.tabs].map((tab) => tab.workspaceId))
+    const workspaceIds = new Set<string>()
+    for (const tab of state.tabs) workspaceIds.add(tab.workspaceId)
+    for (const tab of previous.tabs) workspaceIds.add(tab.workspaceId)
+    const terminalIdsByWorkspace = new Map<string, string[]>()
+    for (const tab of terminalTabs(state)) {
+      const ids = terminalIdsByWorkspace.get(tab.workspaceId)
+      if (ids) ids.push(tab.id)
+      else terminalIdsByWorkspace.set(tab.workspaceId, [tab.id])
+    }
+    const sourceControl = useSourceControl.getState()
     for (const id of workspaceIds)
-      useSourceControl.getState().syncTerminals(
-        id,
-        terminalTabs(state)
-          .filter((tab) => tab.workspaceId === id)
-          .map((tab) => tab.id),
-      )
+      sourceControl.syncTerminals(id, terminalIdsByWorkspace.get(id) ?? [])
   })
   const unsubscribeTerminalRead = store.subscribe(readVisibleTerminal)
 
