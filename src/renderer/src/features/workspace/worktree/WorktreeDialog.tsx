@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { useGitBranches } from '@/state/git-branches-store'
 import { z } from 'zod'
 import type { WorktreeSetupRule } from '../../../../../shared/worktree-setup'
-import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
+import { revalidateLogic, useForm, useSelector } from '@tanstack/react-form'
 import { worktreeFormSchema } from '@/features/workspace/worktree/schemas'
-import { unwrap } from '../../../../../shared/contracts'
+import { ResultError, unwrap } from '../../../../../shared/contracts'
 import type { WorktreePlan } from '../../../../../shared/contracts'
 import { worktreeBranchSegment } from '../../../../../shared/worktree-names'
 import { useWorkspace } from '@/state/workspace'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -30,12 +32,24 @@ import {
 
 const NO_SETUP_RULE = ':none'
 
+function partialCreationError(error: Error) {
+  if (
+    error instanceof ResultError &&
+    (error.code === 'CONFIG_PERSIST_FAILED' ||
+      error.details?.gitState === 'created' ||
+      error.details?.gitState === 'unknown')
+  )
+    return error
+}
+
 export function WorktreeDialog({ projectPath, close }: { projectPath: string; close: () => void }) {
   const [open, setOpen] = useState(true)
   const [setupRules, setSetupRules] = useState<WorktreeSetupRule[]>()
   const [setupError, setSetupError] = useState<string>()
+  const [setupAttempt, setSetupAttempt] = useState(0)
   const [branchPrefix, setBranchPrefix] = useState('')
   const [suggestionAttempt, setSuggestionAttempt] = useState(0)
+  const [suggestionError, setSuggestionError] = useState<string>()
   const target = useMemo(() => ({ projectPath }), [projectPath])
   const resource = useGitBranches(target, true)
   const branches =
@@ -43,10 +57,17 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
       .filter((branch) => branch.ref.startsWith('refs/heads/'))
       .map((branch) => branch.label) || []
   const currentBranch = resource.currentBranch
-  const repositoryError = resource.error
-  const [error, setError] = useState<string>()
+  const { error: repositoryError, refresh: refreshBranches } = resource
+  const [operationError, setOperationError] = useState<{
+    stage: 'plan' | 'create'
+    error: Error
+  }>()
   const [plan, setPlan] = useState<WorktreePlan>()
-  const [checkingPlan, setCheckingPlan] = useState(false)
+  const [planAttempt, setPlanAttempt] = useState(0)
+  const [rechecking, setRechecking] = useState(false)
+  const [scanMessage, setScanMessage] = useState<string>()
+  const criticalError =
+    operationError?.stage === 'create' ? partialCreationError(operationError.error) : undefined
   const submitting = useRef(false)
   const nameEdited = useRef(false)
   const baseEdited = useRef(false)
@@ -64,11 +85,11 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
         plan.baseRef !== value.baseRef ||
         submitting.current ||
         repositoryError ||
-        checkingPlan
+        criticalError
       )
         return
       submitting.current = true
-      setError(undefined)
+      setOperationError(undefined)
       try {
         const result = await useWorkspace.getState().createGitWorktree({
           projectPath,
@@ -86,16 +107,41 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
         }
         setOpen(false)
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : String(failure))
-        setPlan(undefined)
+        reportFailure(failure, 'create')
       } finally {
         submitting.current = false
       }
     },
   })
+  const reportFailure = useCallback(
+    (failure: unknown, stage: 'plan' | 'create') => {
+      const error = failure instanceof Error ? failure : new Error(String(failure))
+      setPlan(undefined)
+      if (error instanceof ResultError && !partialCreationError(error)) {
+        const field =
+          error.code === 'BASE_REF_NOT_FOUND'
+            ? 'baseRef'
+            : error.code === 'BRANCH_EXISTS' || error.code === 'INVALID_BRANCH_NAME'
+              ? 'name'
+              : undefined
+        if (field) {
+          form.setFieldMeta(field, (meta) => ({
+            ...meta,
+            isTouched: true,
+            errorMap: { ...meta.errorMap, onServer: { message: error.message } },
+          }))
+          setOperationError(undefined)
+          if (field === 'baseRef') refreshBranches()
+          return
+        }
+      }
+      setOperationError({ stage, error })
+    },
+    [form, refreshBranches],
+  )
+
   useEffect(() => {
     let disposed = false
-    form.reset({ name: '', baseRef: '', setupRuleId: NO_SETUP_RULE })
     void window.desktop
       .worktreeSetupConfig(projectPath)
       .then(unwrap)
@@ -108,19 +154,20 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
     return () => {
       disposed = true
     }
-  }, [projectPath, form])
+  }, [projectPath, setupAttempt])
   useEffect(() => {
     if (resource.references && !baseEdited.current && !form.state.values.baseRef)
       form.setFieldValue('baseRef', currentBranch || 'HEAD')
   }, [resource.references, currentBranch, form])
-  const name = useStore(form.store, (state) => state.values.name)
-  const baseRef = useStore(form.store, (state) => state.values.baseRef)
-  const setupRuleId = useStore(form.store, (state) => state.values.setupRuleId)
+  const name = useSelector(form.store, (state) => state.values.name)
+  const baseRef = useSelector(form.store, (state) => state.values.baseRef)
+  const setupRuleId = useSelector(form.store, (state) => state.values.setupRuleId)
   const selectedRule =
     setupRuleId && setupRuleId !== NO_SETUP_RULE
       ? setupRules?.find((rule) => rule.id === setupRuleId)
       : undefined
-  const pending = useStore(form.store, (state) => state.isSubmitting) || checkingPlan
+  const pending = useSelector(form.store, (state) => state.isSubmitting) || rechecking
+  const fieldsDisabled = pending || !!criticalError
   const branchSegment = worktreeBranchSegment(name)
   const branchName = branchPrefix && branchSegment ? `${branchPrefix}/${branchSegment}` : ''
   useEffect(() => {
@@ -132,52 +179,132 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
         if (disposed) return
         if (!nameEdited.current) form.setFieldValue('name', suggested.name)
         setBranchPrefix(suggested.branchPrefix)
-        setError(undefined)
+        setSuggestionError(undefined)
       })
       .catch((failure) => {
-        if (!disposed) setError(failure.message)
+        if (!disposed) setSuggestionError(failure.message)
       })
     return () => {
       disposed = true
     }
   }, [projectPath, suggestionAttempt, form])
+  const canPlan = !!branchName && worktreeFormSchema.safeParse({ name, baseRef }).success
   useEffect(() => {
+    if (!open || criticalError || !canPlan) return
     let disposed = false
-    if (!branchName || !worktreeFormSchema.safeParse({ name, baseRef }).success) return
+    const isCurrent = () =>
+      !disposed && form.state.values.name === name && form.state.values.baseRef === baseRef
     const timer = window.setTimeout(() => {
       void window.desktop
         .planGitWorktree({ projectPath, name, branchName, baseRef })
         .then(unwrap)
         .then((value) => {
-          if (!disposed) {
-            setPlan(value)
-            setError(undefined)
+          if (!isCurrent()) return
+          for (const field of ['name', 'baseRef'] as const) {
+            form.setFieldMeta(field, (meta) => ({
+              ...meta,
+              errorMap: { ...meta.errorMap, onServer: undefined },
+            }))
           }
+          setPlan(value)
+          setOperationError(undefined)
         })
         .catch((failure) => {
-          if (!disposed) setError(failure.message)
+          if (isCurrent()) reportFailure(failure, 'plan')
         })
     }, 300)
     return () => {
       disposed = true
       window.clearTimeout(timer)
     }
-  }, [projectPath, name, branchName, baseRef])
+  }, [
+    open,
+    criticalError,
+    canPlan,
+    projectPath,
+    name,
+    branchName,
+    baseRef,
+    planAttempt,
+    form,
+    reportFailure,
+  ])
   const validPlan =
     plan && plan.name === name.trim() && plan.branchName === branchName && plan.baseRef === baseRef
+  const alertMessage =
+    criticalError?.message || repositoryError || suggestionError || operationError?.error.message
+  const alertTitle = criticalError
+    ? criticalError.code === 'CONFIG_PERSIST_FAILED'
+      ? '工作树已创建，但登记保存失败'
+      : '工作树创建状态需确认'
+    : repositoryError
+      ? '无法读取仓库分支'
+      : suggestionError
+        ? '无法获取工作树名称'
+        : operationError?.stage === 'plan'
+          ? '无法检查工作树'
+          : '无法创建工作树'
+
+  function retryCheck() {
+    if (repositoryError || !baseRef || form.getFieldMeta('baseRef')?.errorMap.onServer)
+      refreshBranches()
+    if (suggestionError) {
+      setSuggestionError(undefined)
+      setSuggestionAttempt((attempt) => attempt + 1)
+    }
+    if (canPlan) {
+      setPlan(undefined)
+      setOperationError(undefined)
+      setPlanAttempt((attempt) => attempt + 1)
+    }
+  }
+
+  async function recheckWorktree() {
+    if (!criticalError || rechecking) return
+    setRechecking(true)
+    setScanMessage(undefined)
+    try {
+      const result = await useWorkspace.getState().refreshWorktrees(projectPath)
+      if (!result) {
+        setScanMessage('未取得本次重检结果，请重试。')
+        return
+      }
+      const scan = unwrap(result)
+      if (scan.repository.status !== 'ready') throw new Error(scan.repository.error)
+      if (scan.error) throw new Error(scan.error)
+      const path = criticalError.details?.path
+      const entry = scan.entries.find(({ record }) => record.path === path)
+      const external = scan.external.find((worktree) => worktree.path === path)
+      setScanMessage(
+        entry
+          ? entry.error || '已找到 Cota 中的工作树登记。'
+          : external && !external.prunable
+            ? 'Git 中已存在此工作树，Cota 尚未登记。请勿重复创建。'
+            : '未确认工作树可用，请先检查目标目录和 Git 分支，再决定是否重新创建。',
+      )
+    } catch (failure) {
+      setScanMessage(`重检失败：${failure instanceof Error ? failure.message : String(failure)}`)
+    } finally {
+      setRechecking(false)
+    }
+  }
+
   return (
     <Dialog
       open={open}
       disablePointerDismissal
       onOpenChange={(next, details) => {
-        if (submitting.current) details.cancel()
+        if (submitting.current || rechecking) details.cancel()
         else setOpen(next)
       }}
       onOpenChangeComplete={(next) => {
         if (!next) close()
       }}
     >
-      <DialogContent className="worktree-create-dialog" showCloseButton={false}>
+      <DialogContent
+        className="worktree-create-dialog max-h-[85vh] overflow-y-auto"
+        showCloseButton={false}
+      >
         <DialogHeader className="worktree-create-header">
           <DialogTitle className="worktree-create-title">新建工作树</DialogTitle>
         </DialogHeader>
@@ -198,11 +325,26 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
                   <Field
                     className="worktree-name-field"
                     data-invalid={invalid}
-                    data-disabled={pending}
+                    data-disabled={fieldsDisabled}
                   >
-                    <FieldLabel className="worktree-name-label" htmlFor="worktree-name">
-                      工作区名称
-                    </FieldLabel>
+                    <div className="worktree-name-label-row flex items-center justify-between gap-2">
+                      <FieldLabel className="worktree-name-label" htmlFor="worktree-name">
+                        工作区名称
+                      </FieldLabel>
+                      {!!field.state.meta.errorMap.onServer && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="worktree-name-recheck"
+                          disabled={fieldsDisabled || !canPlan}
+                          aria-label="重检工作区名称"
+                          onClick={retryCheck}
+                        >
+                          重检
+                        </Button>
+                      )}
+                    </div>
                     <Input
                       className="worktree-name-input"
                       id="worktree-name"
@@ -210,19 +352,27 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
                       value={field.state.value}
                       maxLength={1024}
                       required
-                      disabled={pending}
+                      disabled={fieldsDisabled}
                       onBlur={field.handleBlur}
                       aria-invalid={invalid}
                       aria-describedby={invalid ? 'worktree-name-error' : undefined}
                       onChange={(event) => {
                         nameEdited.current = true
                         field.handleChange(event.target.value)
+                        field.setMeta((meta) => ({
+                          ...meta,
+                          errorMap: { ...meta.errorMap, onServer: undefined },
+                        }))
                         setPlan(undefined)
-                        if (branchPrefix) setError(undefined)
+                        setOperationError(undefined)
                       }}
                     />
                     {invalid && (
-                      <FieldError id="worktree-name-error" errors={field.state.meta.errors} />
+                      <FieldError
+                        id="worktree-name-error"
+                        className="worktree-name-error wrap-anywhere"
+                        errors={field.state.meta.errors}
+                      />
                     )}
                   </Field>
                 )
@@ -235,21 +385,44 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
                   <Field
                     className="worktree-base-field"
                     data-invalid={invalid}
-                    data-disabled={pending || !baseRef}
+                    data-disabled={fieldsDisabled || !baseRef}
                   >
-                    <FieldLabel className="worktree-base-label" htmlFor="worktree-base">
-                      基础引用
-                    </FieldLabel>
+                    <div className="worktree-base-label-row flex items-center justify-between gap-2">
+                      <FieldLabel className="worktree-base-label" htmlFor="worktree-base">
+                        基础引用
+                      </FieldLabel>
+                      {!!field.state.meta.errorMap.onServer && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="worktree-base-recheck"
+                          disabled={fieldsDisabled || !canPlan}
+                          aria-label="重检基础引用"
+                          onClick={retryCheck}
+                        >
+                          重检
+                        </Button>
+                      )}
+                    </div>
                     <Select
                       name={field.name}
                       value={field.state.value || null}
-                      disabled={pending || !baseRef}
+                      disabled={fieldsDisabled || !baseRef}
                       onValueChange={(value) => {
                         if (!value) return
+                        if (value === field.state.value) {
+                          if (field.state.meta.errorMap.onServer && canPlan) retryCheck()
+                          return
+                        }
                         baseEdited.current = true
                         field.handleChange(value)
+                        field.setMeta((meta) => ({
+                          ...meta,
+                          errorMap: { ...meta.errorMap, onServer: undefined },
+                        }))
                         setPlan(undefined)
-                        if (branchPrefix) setError(undefined)
+                        setOperationError(undefined)
                       }}
                     >
                       <SelectTrigger
@@ -283,7 +456,11 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
                       </SelectContent>
                     </Select>
                     {invalid && (
-                      <FieldError id="worktree-base-error" errors={field.state.meta.errors} />
+                      <FieldError
+                        id="worktree-base-error"
+                        className="worktree-base-error wrap-anywhere"
+                        errors={field.state.meta.errors}
+                      />
                     )}
                   </Field>
                 )
@@ -291,14 +468,36 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
             </form.Field>
             <form.Field name="setupRuleId">
               {(field) => (
-                <Field className="worktree-setup-rule-field" data-disabled={pending}>
-                  <FieldLabel className="worktree-setup-rule-label" htmlFor="worktree-setup-rule">
-                    初始化规则（可选）
-                  </FieldLabel>
+                <Field
+                  className="worktree-setup-rule-field"
+                  data-invalid={!!setupError}
+                  data-disabled={fieldsDisabled || !setupRules?.length}
+                >
+                  <div className="worktree-setup-rule-label-row flex items-center justify-between gap-2">
+                    <FieldLabel className="worktree-setup-rule-label" htmlFor="worktree-setup-rule">
+                      初始化规则（可选）
+                    </FieldLabel>
+                    {setupError && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="worktree-setup-rule-retry"
+                        disabled={fieldsDisabled}
+                        aria-label="重试读取初始化规则"
+                        onClick={() => {
+                          setSetupError(undefined)
+                          setSetupAttempt((attempt) => attempt + 1)
+                        }}
+                      >
+                        重试
+                      </Button>
+                    )}
+                  </div>
                   <Select
                     name={field.name}
                     value={setupRules?.length ? field.state.value : null}
-                    disabled={pending}
+                    disabled={fieldsDisabled || !setupRules?.length}
                     onValueChange={(value) => {
                       if (value !== null) field.handleChange(value)
                     }}
@@ -307,84 +506,75 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
                       className="worktree-setup-rule-select w-full"
                       id="worktree-setup-rule"
                       onBlur={field.handleBlur}
+                      aria-invalid={!!setupError}
+                      aria-describedby={setupError ? 'worktree-setup-read-error' : undefined}
                     >
                       <SelectValue className="worktree-setup-rule-value">
                         {(value) => {
-                          if (value === null) return '选择初始化规则'
-                          if (value === NO_SETUP_RULE) return '不初始化'
-                          return setupRules?.find((rule) => rule.id === value)?.name || '不初始化'
+                          if (setupError) return '读取失败'
+                          if (!setupRules) return '正在读取…'
+                          return setupRules.find((rule) => rule.id === value)?.name || '不初始化'
                         }}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent className="worktree-setup-rule-options">
                       <SelectGroup className="worktree-setup-rule-group">
-                        {setupRules?.length ? (
-                          <>
-                            <SelectItem
-                              className="worktree-setup-rule-option"
-                              value={NO_SETUP_RULE}
-                            >
-                              不初始化
-                            </SelectItem>
-                            {setupRules.map((rule) => (
-                              <SelectItem
-                                className="worktree-setup-rule-option"
-                                key={rule.id}
-                                value={rule.id}
-                              >
-                                {rule.name}
-                              </SelectItem>
-                            ))}
-                          </>
-                        ) : (
-                          <SelectItem className="worktree-setup-rule-empty" value="" disabled>
-                            {!setupRules && !setupError ? '正在读取初始化规则…' : '无数据'}
+                        <SelectItem className="worktree-setup-rule-option" value={NO_SETUP_RULE}>
+                          不初始化
+                        </SelectItem>
+                        {setupRules?.map((rule) => (
+                          <SelectItem
+                            className="worktree-setup-rule-option"
+                            key={rule.id}
+                            value={rule.id}
+                          >
+                            {rule.name}
                           </SelectItem>
-                        )}
+                        ))}
                       </SelectGroup>
                     </SelectContent>
                   </Select>
+                  {setupError && (
+                    <FieldError
+                      id="worktree-setup-read-error"
+                      className="worktree-setup-read-error wrap-anywhere"
+                    >
+                      暂时无法读取初始化规则：{setupError}
+                    </FieldError>
+                  )}
                 </Field>
               )}
             </form.Field>
           </FieldGroup>
-          {setupError && (
-            <p className="worktree-initialize-unavailable text-sm text-muted-foreground">
-              暂时无法读取初始化规则：{setupError}
-            </p>
-          )}
-          {(repositoryError || error) && (
-            <p className="worktree-create-error text-sm text-destructive break-words" role="alert">
-              {repositoryError || error}
-            </p>
-          )}
-          {(error || repositoryError) && !plan && (
-            <Button
-              type="button"
-              variant="outline"
-              className="worktree-replan-button"
-              disabled={pending || (!!branchPrefix && !!baseRef && (!name || !branchName))}
-              onClick={() => {
-                if (!branchPrefix || !baseRef) {
-                  resource.refresh()
-                  setSuggestionAttempt((attempt) => attempt + 1)
-                  return
-                }
-                resource.refresh()
-                setCheckingPlan(true)
-                void window.desktop
-                  .planGitWorktree({ projectPath, name, branchName, baseRef })
-                  .then(unwrap)
-                  .then((value) => {
-                    setPlan(value)
-                    setError(undefined)
-                  })
-                  .catch((failure) => setError(failure.message))
-                  .finally(() => setCheckingPlan(false))
-              }}
-            >
-              {branchPrefix && baseRef ? '重新检查' : '重新读取工作树信息'}
-            </Button>
+          {alertMessage && (
+            <Alert className="worktree-create-error" variant="destructive">
+              <CircleAlert className="worktree-create-error-icon" aria-hidden="true" />
+              <AlertTitle className="worktree-create-error-title">{alertTitle}</AlertTitle>
+              <AlertDescription className="worktree-create-error-message wrap-anywhere whitespace-pre-line">
+                {alertMessage}
+                {scanMessage && (
+                  <output className="worktree-recheck-result mt-1 block">{scanMessage}</output>
+                )}
+              </AlertDescription>
+              <AlertAction className="worktree-create-error-action">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="worktree-replan-button"
+                  disabled={
+                    pending || (!criticalError && !repositoryError && !suggestionError && !canPlan)
+                  }
+                  onClick={criticalError ? () => void recheckWorktree() : retryCheck}
+                >
+                  {rechecking
+                    ? '重检中…'
+                    : !criticalError && (repositoryError || suggestionError)
+                      ? '重试'
+                      : '重检'}
+                </Button>
+              </AlertAction>
+            </Alert>
           )}
           <DialogFooter className="worktree-create-footer">
             <Button
@@ -394,12 +584,12 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
               disabled={pending}
               onClick={() => setOpen(false)}
             >
-              取消
+              {criticalError ? '关闭' : '取消'}
             </Button>
             <Button
               className="worktree-create-submit"
               type="submit"
-              disabled={pending || !validPlan || !!repositoryError}
+              disabled={fieldsDisabled || !validPlan || !!repositoryError}
             >
               {selectedRule ? '创建并初始化' : '创建'}
             </Button>

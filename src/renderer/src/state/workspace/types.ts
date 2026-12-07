@@ -8,6 +8,7 @@ import type {
   Preferences,
   ProjectWorkspace,
   QuickCommand,
+  Result,
   ShellActivity,
   Shortcut,
   TerminalSession,
@@ -81,7 +82,7 @@ export interface WorkspaceState {
   createGitWorktree: (
     input: CreateWorktreeRequest & { planId: string },
   ) => Promise<CreateWorktreeResult>
-  refreshWorktrees: (path: string) => Promise<void>
+  refreshWorktrees: (path: string) => Promise<Result<WorktreeScan> | undefined>
   removeWorktree: (id: string, deleteBranch?: boolean, unlink?: boolean) => Promise<void>
   bootstrap: () => Promise<void>
   openProject: (groupId?: string) => Promise<void>

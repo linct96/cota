@@ -86,7 +86,11 @@ describe('Worktree transactions and recovery', () => {
         baseRef: 'HEAD',
         planId: 'p',
       }),
-    ).rejects.toThrow('/tmp/preserved')
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('/tmp/preserved'),
+      code: 'CONFIG_PERSIST_FAILED',
+      details: { path: '/tmp/preserved', gitState: 'created', operationId: 'operation' },
+    })
     expect(useWorkspace.getState()).toMatchObject({
       selectedProject: before.selectedProject,
       workspaces: before.workspaces,
@@ -159,7 +163,9 @@ describe('Worktree transactions and recovery', () => {
         entries: [{ record: value.record, status: 'unavailable', error: 'Git timeout' }],
       },
     })
-    await useWorkspace.getState().refreshWorktrees(value.record.projectPath)
+    await expect(
+      useWorkspace.getState().refreshWorktrees(value.record.projectPath),
+    ).resolves.toMatchObject({ ok: true, value: { error: 'Git timeout', external: [] } })
     expect(useWorkspace.getState().worktreeScans[value.record.projectPath]).toMatchObject({
       external: good.external,
       entries: [{ status: 'unavailable', worktree: value.worktree }],
@@ -175,7 +181,7 @@ describe('Worktree transactions and recovery', () => {
     vi.mocked(api.scanWorktrees).mockResolvedValueOnce({ ok: true, value: latest })
     await useWorkspace.getState().refreshWorktrees(value.record.projectPath)
     old({ ok: true, value: good })
-    await waiting
+    await expect(waiting).resolves.toBeUndefined()
     expect(
       useWorkspace.getState().worktreeScans[value.record.projectPath]!.entries[0].worktree?.branch,
     ).toBeNull()

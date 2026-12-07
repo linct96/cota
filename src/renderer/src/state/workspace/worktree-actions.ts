@@ -88,7 +88,7 @@ export const createWorktreeActions: StateCreator<
       if (scanRequests.get(path) !== request) return
       if (!result.ok) {
         set({ worktreeError: result.error })
-        return
+        return result
       }
       set((state) => {
         const previous = state.worktreeScans[path]
@@ -107,6 +107,7 @@ export const createWorktreeActions: StateCreator<
         }
         return { worktreeScans: { ...state.worktreeScans, [path]: scan } }
       })
+      return result
     },
 
     async removeWorktree(id, deleteBranch = true, unlink = false) {

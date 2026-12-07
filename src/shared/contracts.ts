@@ -662,9 +662,12 @@ export const DEFAULT_CONFIG: AppConfig = {
   },
 }
 
-export function unwrap<T>(result: Result<T>): T {
-  if (!result.ok)
-    throw new Error(
+export class ResultError extends Error {
+  readonly code?: WorktreeErrorCode
+  readonly details?: WorktreeFailureDetails
+
+  constructor(result: Extract<Result<unknown>, { ok: false }>) {
+    super(
       [
         result.error,
         result.details?.path && `目录：${result.details.path}`,
@@ -673,5 +676,12 @@ export function unwrap<T>(result: Result<T>): T {
         .filter(Boolean)
         .join('\n'),
     )
+    this.code = result.code
+    this.details = result.details
+  }
+}
+
+export function unwrap<T>(result: Result<T>): T {
+  if (!result.ok) throw new ResultError(result)
   return result.value
 }
