@@ -242,7 +242,18 @@ export class GitService {
     const changes = status.split('\0').filter(Boolean)
     if (changes.some((entry) => entry.startsWith('?? '))) blockers.push('UNTRACKED_FILES')
     if (changes.some((entry) => !entry.startsWith('?? '))) blockers.push('DIRTY')
-    if (await runGit(path, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z']))
+    // Collapse ignored trees such as node_modules so their file lists do not exhaust Git's buffer.
+    if (
+      await runGit(path, [
+        'ls-files',
+        '--others',
+        '--ignored',
+        '--exclude-standard',
+        '--directory',
+        '--no-empty-directory',
+        '-z',
+      ])
+    )
       blockers.push('IGNORED_CONTENT')
     const submodules = await runGit(path, ['submodule', 'status', '--recursive'])
     if (submodules.split('\n').some((entry) => entry && !entry.startsWith('-')))
