@@ -5,7 +5,12 @@ import { isWindows } from '../system/platform'
 import { agentCapability, resolveAgent } from '../agents/cli/registry'
 import type { AgentSessionManager } from '../agents/runtime/session-manager'
 import { validLifecycleEvent } from '../agents/runtime/events'
-import { agentOwner, agentProcesses, foregroundAgent } from '../agents/runtime/process-observation'
+import {
+  agentOwner,
+  agentProcesses,
+  foregroundAgent,
+  indexAgentProcesses,
+} from '../agents/runtime/process-observation'
 import type { Session } from './session'
 
 export class TerminalAgentIntegration {
@@ -78,23 +83,24 @@ export class TerminalAgentIntegration {
     let rows = await agentProcesses(false, [session.child.pid])
     if (!rows.some((row) => row.pid === processId))
       rows = await agentProcesses(true, [session.child.pid])
+    const index = indexAgentProcesses(rows)
     const descendant = agentOwner(
-      rows,
+      index,
       session.child.pid,
       processId,
       session.launch.kind === 'agent',
     )
     // Menu launches own the foreground PTY root, including native setsid Hook helpers.
+    const root = index.byPid.get(session.child.pid)
     const owner =
       session.launch.kind === 'agent' && descendant
-        ? rows.find(
-            (row) =>
-              row.pid === session.child!.pid && (isWindows || row.group === descendant.group),
-          )
+        ? root && (isWindows || root.group === descendant.group)
+          ? root
+          : undefined
         : descendant
     if (!owner || session.managed !== context || isUnavailable()) return false
     const foreground =
-      session.launch.kind === 'agent' ? undefined : foregroundAgent(rows, session.child.pid)
+      session.launch.kind === 'agent' ? undefined : foregroundAgent(index, session.child.pid)
     if (
       session.launch.kind !== 'agent' &&
       (!foreground ||
@@ -139,13 +145,8 @@ export class TerminalAgentIntegration {
       if (session.launch.kind === 'agent') return false
       // A second nested agent must not replace the still-live Agent of this terminal.
       const identity = run.process ?? run.owner
-      if (
-        rows.some(
-          (row) =>
-            row.pid === identity.pid && row.started === identity.started && !row.stat.includes('Z'),
-        )
-      )
-        return false
+      const live = index.byPid.get(identity.pid)
+      if (live && live.started === identity.started && !live.stat.includes('Z')) return false
       session.agentRevision = this.agents.remove(session.id)
       session.agent = undefined
       context.run = run = undefined
@@ -251,16 +252,18 @@ export class TerminalAgentIntegration {
       )
         .then((rows) => {
           this.agentObservationErrors = 0
+          const index = indexAgentProcesses(rows)
           for (const session of sessions) {
             const context = session.managed
             if (!context || !session.child || session.closing || session.exited) continue
-            if (!rows.some((row) => row.pid === session.child!.pid)) {
+            const root = index.byPid.get(session.child.pid)
+            if (!root) {
               this.agents.uncertain(session.id)
               continue
             }
             let run = context.run
             if (!run && session.launch.kind !== 'agent') {
-              const found = foregroundAgent(rows, session.child.pid)
+              const found = foregroundAgent(index, session.child.pid)
               if (found) {
                 context.run = run = { ...found, eventStartedAt: 0 }
                 session.agent = this.agents.create(
@@ -275,14 +278,10 @@ export class TerminalAgentIntegration {
             }
             if (!run) continue
             const identity = run.process ?? run.owner
-            const row = rows.find(
-              (candidate) =>
-                candidate.pid === identity.pid && candidate.started === identity.started,
-            )
-            const owner = rows.find(
-              (candidate) =>
-                candidate.pid === run.owner.pid && candidate.started === run.owner.started,
-            )
+            const candidateRow = index.byPid.get(identity.pid)
+            const row = candidateRow?.started === identity.started ? candidateRow : undefined
+            const candidateOwner = index.byPid.get(run.owner.pid)
+            const owner = candidateOwner?.started === run.owner.started ? candidateOwner : undefined
             if (!row || !owner || row.stat.includes('Z') || owner.stat.includes('Z')) {
               if (session.launch.kind === 'agent') this.agents.uncertain(session.id)
               else {
@@ -293,9 +292,7 @@ export class TerminalAgentIntegration {
             } else if (
               row.stat.includes('T') ||
               owner.stat.includes('T') ||
-              (!isWindows &&
-                rows.find((candidate) => candidate.pid === session.child!.pid)?.foreground !==
-                  row.group)
+              (!isWindows && root.foreground !== row.group)
             )
               this.agents.uncertain(session.id)
           }

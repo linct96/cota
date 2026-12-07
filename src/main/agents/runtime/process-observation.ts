@@ -4,7 +4,7 @@ import { basename, isAbsolute } from 'node:path'
 import { realpath } from 'node:fs/promises'
 import type { AgentProvider } from '../../../shared/contracts'
 import { isWindows, powershell } from '../../system/platform'
-import { windowsDescendants, windowsProcesses } from '../../system/windows-processes'
+import { windowsProcesses } from '../../system/windows-processes'
 
 export interface AgentProcessRow {
   pid: number
@@ -65,38 +65,64 @@ async function processSnapshot(fresh: boolean): Promise<AgentProcessRow[]> {
   return pending
 }
 
+export interface AgentProcessIndex {
+  rows: readonly AgentProcessRow[]
+  byPid: Map<number, AgentProcessRow>
+  childrenByParent: Map<number, AgentProcessRow[]>
+}
+
+export type AgentProcessTable = readonly AgentProcessRow[] | AgentProcessIndex
+
+export function indexAgentProcesses(rows: readonly AgentProcessRow[]): AgentProcessIndex {
+  const byPid = new Map<number, AgentProcessRow>()
+  const childrenByParent = new Map<number, AgentProcessRow[]>()
+  for (const row of rows) {
+    if (!byPid.has(row.pid)) byPid.set(row.pid, row)
+    const children = childrenByParent.get(row.parent)
+    if (children) children.push(row)
+    else childrenByParent.set(row.parent, [row])
+  }
+  return { rows, byPid, childrenByParent }
+}
+
+function asProcessIndex(table: AgentProcessTable): AgentProcessIndex {
+  return 'byPid' in table ? table : indexAgentProcesses(table)
+}
+
 export function agentOwner(
-  rows: AgentProcessRow[],
+  table: AgentProcessTable,
   rootPid: number,
   reporterPid: number,
   agentRoot = false,
 ): AgentProcessRow | undefined {
+  const index = asProcessIndex(table)
   if (isWindows) {
-    const owned = windowsDescendants(
-      rows.map((row) => ({ ...row, command: row.command || '' })),
-      rootPid,
-    )
-    if (!owned.some((row) => row.pid === reporterPid)) return
-    const root = rows.find((row) => row.pid === rootPid)
+    const root = index.byPid.get(rootPid)
     if (!root?.started) return
     // Windows has no POSIX foreground group. Reject sibling jobs rather than guess ownership.
-    const children = owned.filter(
-      (row) => row.parent === rootPid && !/^(?:conhost|OpenConsole)\.exe$/i.test(row.command),
-    )
-    if (children.length > 1) return
-    let row = rows.find((candidate) => candidate.pid === reporterPid)
+    let childCount = 0
+    for (const child of index.childrenByParent.get(rootPid) ?? []) {
+      if (
+        (child.pid === rootPid || child.started >= root.started) &&
+        !/^(?:conhost|OpenConsole)\.exe$/i.test(child.command || '')
+      ) {
+        if (++childCount > 1) return
+      }
+    }
+    let row = index.byPid.get(reporterPid)
     const seen = new Set<number>()
     while (row && row.pid !== rootPid && !seen.has(row.pid)) {
       seen.add(row.pid)
+      const parent = index.byPid.get(row.parent)
+      if (!parent?.started || row.started < parent.started) return
       if (row.parent === rootPid) return row
-      row = rows.find((parent) => parent.pid === row!.parent)
+      row = parent
     }
     return row?.pid === rootPid ? root : undefined
   }
-  const byId = new Map(rows.map((row) => [row.pid, row]))
-  const root = byId.get(rootPid)
+  const root = index.byPid.get(rootPid)
   if (!root || root.foreground <= 0 || /[TZ]/.test(root.stat)) return
-  let row = byId.get(reporterPid)
+  let row = index.byPid.get(reporterPid)
   const seen = new Set<number>()
   while (row && row.pid !== rootPid && !seen.has(row.pid)) {
     seen.add(row.pid)
@@ -106,7 +132,7 @@ export function agentOwner(
       // Native Hooks use setsid; only an explicit foreground Agent root may own detached helpers.
       return agentRoot && root.group === root.foreground ? root : undefined
     }
-    row = byId.get(row.parent)
+    row = index.byPid.get(row.parent)
   }
   // exec replaces the PTY shell; its foreground group still owns the same terminal.
   if (row?.pid === rootPid && root.group === root.foreground) return root
@@ -143,14 +169,32 @@ export function recognizeNodeAgent(command: string): AgentProvider | undefined {
   return entrypoint ? entrypointProvider(entrypoint) : undefined
 }
 
-function terminalProcesses(rows: AgentProcessRow[], rootPids: readonly number[]) {
+function terminalProcesses(
+  index: AgentProcessIndex,
+  rootPids: readonly number[],
+): AgentProcessRow[] {
   const roots = new Set(rootPids)
   // Windows npm .cmd shims insert cmd.exe between the PTY shell and the CLI runtime.
-  if (isWindows)
-    for (const row of rows)
-      if (rootPids.includes(row.parent) && /^cmd\.exe$/i.test(row.command || '')) roots.add(row.pid)
+  if (isWindows) {
+    for (const pid of rootPids) {
+      for (const child of index.childrenByParent.get(pid) ?? []) {
+        if (/^cmd\.exe$/i.test(child.command || '')) roots.add(child.pid)
+      }
+    }
+  }
   // Only explicit terminal jobs are eligible, never arbitrary descendants of an app or scheduler.
-  return rows.filter((row) => roots.has(row.pid) || roots.has(row.parent))
+  const seen = new Set<number>()
+  const result: AgentProcessRow[] = []
+  const add = (row: AgentProcessRow | undefined) => {
+    if (!row || seen.has(row.pid)) return
+    seen.add(row.pid)
+    result.push(row)
+  }
+  for (const pid of roots) {
+    add(index.byPid.get(pid))
+    for (const child of index.childrenByParent.get(pid) ?? []) add(child)
+  }
+  return result
 }
 
 export async function agentProcesses(
@@ -165,7 +209,9 @@ export async function agentProcesses(
       foreground: row.pid,
       stat: 'S',
     }))
-    const wrappers = terminalProcesses(rows, rootPids)
+    if (!rootPids.length) return rows
+    const index = indexAgentProcesses(rows)
+    const wrappers = terminalProcesses(index, rootPids)
       .filter((row) => /^node(?:js)?\.exe$/i.test(row.command || ''))
       .slice(0, 64)
     if (wrappers.length) {
@@ -187,19 +233,16 @@ export async function agentProcesses(
             env: { ...process.env, COTA_PROCESS_FILTER: filter },
           },
         )
+        const wrapperByPid = new Map(wrappers.map((row) => [row.pid, row]))
         for (const current of JSON.parse(stdout.trim()) as {
           pid: number
           parent: number
           started: string
           command: string
         }[]) {
-          const row = wrappers.find(
-            (candidate) =>
-              candidate.pid === current.pid &&
-              candidate.parent === current.parent &&
-              candidate.started === current.started,
-          )
-          if (row) row.provider = recognizeNodeAgent(current.command || '')
+          const row = wrapperByPid.get(current.pid)
+          if (row && row.parent === current.parent && row.started === current.started)
+            row.provider = recognizeNodeAgent(current.command || '')
         }
       } catch {
         /* Missing Node entrypoint evidence leaves identity unknown. */
@@ -208,13 +251,15 @@ export async function agentProcesses(
     return rows
   }
   const rows = await processSnapshot(fresh)
-  const wrappers = terminalProcesses(rows, rootPids)
+  if (!rootPids.length) return rows
+  const index = indexAgentProcesses(rows)
+  const wrappers = terminalProcesses(index, rootPids)
     .filter(
       (row) =>
         ['node', 'nodejs'].includes(basename(row.command || '')) &&
         !/[TZ]/.test(row.stat) &&
         row.group === row.foreground &&
-        rootPids.some((pid) => agentOwner(rows, pid, row.pid)),
+        rootPids.some((pid) => agentOwner(index, pid, row.pid)),
     )
     .slice(0, 64)
   if (!wrappers.length) return rows
@@ -235,9 +280,10 @@ export async function agentProcesses(
         maxBuffer: 4 * 1024 * 1024,
       },
     )
+    const wrapperByPid = new Map(wrappers.map((row) => [row.pid, row]))
     const providers = new Map<number, AgentProvider>()
     for (const current of parseAgentProcesses(stdout)) {
-      const previous = wrappers.find((row) => row.pid === current.pid)
+      const previous = wrapperByPid.get(current.pid)
       if (
         !previous ||
         previous.started !== current.started ||
@@ -254,8 +300,10 @@ export async function agentProcesses(
         entrypointProvider(await realpath(entrypoint).catch(() => ''))
       if (provider) providers.set(current.pid, provider)
     }
+    if (!providers.size) return rows
+    const wrapperSet = new Set(wrappers)
     return rows.map((row) =>
-      wrappers.includes(row) && providers.has(row.pid)
+      wrapperSet.has(row) && providers.has(row.pid)
         ? { ...row, provider: providers.get(row.pid) }
         : row,
     )
@@ -266,17 +314,18 @@ export async function agentProcesses(
 }
 
 export function foregroundAgent(
-  rows: AgentProcessRow[],
+  table: AgentProcessTable,
   rootPid: number,
 ): { owner: AgentProcessRow; process: AgentProcessRow; provider: AgentProvider } | undefined {
-  const root = rows.find((row) => row.pid === rootPid)
+  const index = asProcessIndex(table)
+  const root = index.byPid.get(rootPid)
   if (!root) return
   const candidates = []
-  for (const row of terminalProcesses(rows, [rootPid])) {
+  for (const row of terminalProcesses(index, [rootPid])) {
     if ((!isWindows && row.group !== root.foreground) || /[TZ]/.test(row.stat)) continue
     const provider = row.provider ?? nativeProvider(row.command)
     if (!provider) continue
-    const owner = agentOwner(rows, rootPid, row.pid)
+    const owner = agentOwner(index, rootPid, row.pid)
     if (owner) candidates.push({ owner, process: row, provider })
   }
   // Process identity never authorizes Hooks; mixed or sibling agents remain ambiguous.
