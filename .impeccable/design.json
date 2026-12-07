@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-10-29T17:34:00+08:00",
+  "generatedAt": "2026-12-07T06:05:14Z",
   "title": "Design System: Cota",
   "extensions": {
     "colorMeta": {
@@ -484,7 +484,7 @@
       "refersTo": "button-secondary",
       "description": "用于顶栏工具栏与空状态引导的浅灰次要按钮与 1px 描边按钮。",
       "html": "<div class=\"ds-btn-row\"><button class=\"ds-btn-secondary\">收起面板</button><button class=\"ds-btn-outline\">打开项目 (⌘O)</button></div>",
-      "css": ".ds-btn-row { display: inline-flex; gap: 8px; align-items: center; } .ds-btn-secondary, .ds-btn-outline { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 8px; font-family: 'Inter Variable', sans-serif; font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color 150ms ease, color 150ms ease, transform 100ms ease; } .ds-btn-secondary { border: 1px solid transparent; background: var(--secondary, oklch(0.97 0 0)); color: var(--secondary-foreground, oklch(0.205 0 0)); } .ds-btn-secondary:hover { background: color-mix(in oklch, var(--secondary, oklch(0.97 0 0)), var(--foreground, oklch(0.145 0 0)) 5%); } .ds-btn-outline { border: 1px solid var(--border, oklch(0.922 0 0)); background: transparent; color: var(--foreground, oklch(0.145 0 0)); } .ds-btn-outline:hover { background: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 50%, transparent); } .ds-btn-secondary:active, .ds-btn-outline:active { transform: translateY(1px); } .ds-btn-secondary:focus-visible, .ds-btn-outline:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 30%, transparent); }"
+      "css": ".ds-btn-row { display: inline-flex; gap: 8px; align-items: center; } .ds-btn-secondary, .ds-btn-outline { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 8px; font-family: 'Inter Variable', sans-serif; font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color 150ms ease, color 150ms ease, transform 100ms ease; } .ds-btn-secondary { border: 1px solid transparent; background: var(--secondary, oklch(0.97 0 0)); color: var(--secondary-foreground, oklch(0.205 0 0)); } .ds-btn-secondary:hover { background: color-mix(in oklab, var(--secondary, oklch(0.97 0 0)), var(--foreground, oklch(0.145 0 0)) 5%); } .ds-btn-outline { border: 1px solid var(--border, oklch(0.922 0 0)); background: transparent; color: var(--foreground, oklch(0.145 0 0)); } .ds-btn-outline:hover { background: color-mix(in oklab, var(--input, oklch(0.922 0 0)) 50%, transparent); } .ds-btn-secondary:active, .ds-btn-outline:active { transform: translateY(1px); } .ds-btn-secondary:focus-visible, .ds-btn-outline:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 30%, transparent); }"
     },
     {
       "name": "Navigation & Ghost Icon Button（导航与图标按钮）",
@@ -532,8 +532,8 @@
     "overview": "Cota 基于 shadcn/ui（base-mira 风格 + neutral 中性灰阶）Token 体系构建，定位为仪器级精度的桌面开发工作台。应用外壳主动退居为无色相的结构底座，将视觉焦点完全让渡给实时 PTY 终端、Git Diff 审阅视图与 Coding Agent 状态信号。每一处界面均针对长达数小时的高强度编码场景调校：通过零饱和度 OKLCH 灰阶明度差建立空间层级，并以紧凑的 28px（h-7）交互行高与利落的 1px 分割线在有限视口内实现高信息密度与低视觉噪点。\n\nCota 明确拒绝霓虹渐变、AI 发光边框、大面积毛玻璃弥散阴影以及无功能意义的装饰色块。色彩与动效在系统中被视作稀缺的机器状态信号——当界面上出现高饱和色彩或脉冲动画（如天蓝色的 Agent 运行波纹 --dot-status-working、琥珀色的待确认圆点 --dot-status-attention、或绿/红 Diff 行统计）时，必然对应着需要开发者感知或介入的真实运行状态。",
     "keyCharacteristics": [
       "基于 shadcn/ui（style: \"base-mira\", baseColor: \"neutral\"），在 src/renderer/src/styles.css 中保持 1:1 原生 CSS 变量命名对齐。",
-      "采用“外框套内嵌画布（Frame-in-Frame）”桌面壳体结构：沉降式外框底座（bg-muted：亮色 oklch(0.97 0 0) / 暗色 oklch(0.269 0 0)）包裹左上大圆角（18px）主画布（bg-background）。",
-      "零色相 OKLCH 中性灰阶基底（oklch(L 0 0)），配合带业务域前缀的语义状态色（--dot-status-*、--source-control-*、--file-icon-*）。",
+      "采用“外框套内嵌画布（Frame-in-Frame）”桌面壳体结构：沉降式外框底座（bg-muted：亮色 oklch(0.97 0 0) / 默认暗色 oklch(0.215 0 0)）包裹左上大圆角（18px）主画布（bg-background：亮色 oklch(1 0 0) / 默认暗色 oklch(0.252 0 0)）。",
+      "零色相 OKLCH 中性灰阶基底（oklch(L 0 0)）作为默认方案（graphite 石墨工作台），并在外观设置中提供 slate（冷岩板岩）和 warm（暖炭陶灰）两套额外的深色预设，配合带业务域前缀的语义状态色（--dot-status-*、--source-control-*、--file-icon-*）。",
       "仪器级紧凑信息密度：标准按钮、输入框与树列表行高统一为 28px，核心界面字号 12px，所有动态数字强制启用 tabular-nums 等宽对齐。",
       "悬停/聚焦渐进式披露次级操作按钮，并对非聚焦分屏终端施加 0.8 透明度降噪（--terminal-pane-inactive-content-opacity）。"
     ],
@@ -550,7 +550,7 @@
       },
       {
         "name": "The Dynamic Mixture Rule",
-        "body": "悬停与叠加表面统一通过 color-mix(in oklab/oklch, ...) 基于 var(--foreground) 或 var(--input) 动态混合生成（如 --muted-hover、--accent-hover、--background-hover、--terminal-tab-hover），避免硬编码固定色阶，确保亮色、暗色及用户自定义主题下对比度自动适配。",
+        "body": "悬停与叠加表面统一通过 color-mix(in oklab, ...) 基于 var(--foreground) 或 var(--input) 动态混合生成（如 --muted-hover、--accent-hover、--background-hover、--terminal-tab-hover），避免硬编码固定色阶与 in oklch 中性色偏色问题，确保亮色、暗色及用户自定义主题下对比度自动适配。",
         "section": "colors"
       },
       {
@@ -595,7 +595,7 @@
       "Don't 在已有 base-mira 原生变量（如 background、muted、secondary）可满足语义时，重复发明同义变量别名。",
       "Don't 在工作区面板或卡片上引入装饰性渐变、霓虹发光边框、毛玻璃模糊（backdrop-filter: blur）或多层弥散阴影。",
       "Don't 在组件 JSX 中硬编码 Hex 色值或 Tailwind 默认色板类（如 bg-slate-100、text-zinc-500），必须绑定语义化 Token。",
-      "Don't 在切换文件预览、Git Diff 或二级路由（/settings、/cortana）时卸载 TerminalWorkspace DOM 树，必须使用 CSS hidden 切换可见性以保留终端缓冲区与 WebGL 上下文。"
+      "Don't 在切换文件预览、Git Diff 或二级路由（/settings、/agents）时卸载 TerminalWorkspace DOM 树，必须使用 CSS hidden 切换可见性以保留终端缓冲区与 WebGL 上下文。"
     ]
   }
 }
