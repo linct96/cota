@@ -291,7 +291,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
               {state.projectOpenError || groupingError}
             </p>
           )}
-          <ScrollArea className="project-list-scroll-area min-h-0 min-w-0 flex-1">
+          <ScrollArea className="project-list-scroll-area min-h-0 min-w-0 flex-1 [&_.ui-scroll-area-content]:min-w-0!">
             <nav className="project-list flex min-w-0 flex-col gap-2 p-2" aria-label="项目列表">
               {groups.map((group) => {
                 const groupProjects = projects.filter((path) => group.projects.includes(path))
