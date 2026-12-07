@@ -1,3 +1,4 @@
+import { toast } from 'sonner'
 import { pruneProjectGrouping } from '../../../../shared/project-groups'
 import { removeTerminalPanes } from '../../../../shared/terminal-layout'
 import { unwrap } from '../../../../shared/contracts'
@@ -46,6 +47,16 @@ export const createWorkspaceActions: StateCreator<
         if (!opened) return
         const path = opened.projectPath
         const busy = get().removingWorkspace || get().creatingWorktree
+        if (opened.kind === 'git-worktree') {
+          if (busy || !get().workspaces.some((workspace) => workspace.id === opened.id)) return
+          set((state) => ({
+            selectedProject: path,
+            selectedWorkspaces: { ...state.selectedWorkspaces, [path]: opened.id },
+            focusVersion: state.focusVersion + 1,
+          }))
+          toast.info('工作树已存在，已切换到该工作区')
+          return
+        }
         set((state) => ({
           projects: state.projects.includes(path) ? state.projects : [...state.projects, path],
           workspaces: state.workspaces.some((workspace) => workspace.id === opened.id)

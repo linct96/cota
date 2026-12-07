@@ -7,6 +7,7 @@ import type {
   AgentProvider,
   AgentUpdate,
   Preferences,
+  WorkspaceLayout,
   WorktreeRecord,
 } from '../../../src/shared/contracts'
 import type * as FsModule from 'node:fs'
@@ -50,6 +51,7 @@ const mocks = vi.hoisted(() => {
     >
     projects: string[]
     worktreeRecords: WorktreeRecord[]
+    layout?: WorkspaceLayout
   } = {
     preferences: {
       notificationsEnabled: true,
@@ -529,6 +531,8 @@ beforeEach(() => {
   })
   mocks.agentCliCache = structuredClone(initialAgentCliCache)
   mocks.config.projects = []
+  mocks.config.worktreeRecords = []
+  delete mocks.config.layout
   mocks.config.preferences.confirmCloseRunningTerminal = true
   mocks.setScrollback.mockResolvedValue(undefined)
   mocks.hasLive.mockResolvedValue(true)

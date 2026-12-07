@@ -1,5 +1,6 @@
 import { dialog, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
+import { resolve } from 'node:path'
 import type {
   ConfirmationNotice,
   WorkspaceLayout,
@@ -166,10 +167,35 @@ export function registerWorkspaceIPC(deps: {
       properties: ['openDirectory'],
       title: 'Open Folder',
     })
-    if (selected.canceled || !selected.filePaths[0]) return null
-    const path = await projectDirectory(selected.filePaths[0])
+    const requested = selected.filePaths[0]
+    if (selected.canceled || !requested) return null
+    const path = await projectDirectory(requested)
+    const requestedPath = resolve(requested)
     assertLifecycle()
-    return lifecycle.trackOperation(() => config.addProject(path))
+    return lifecycle.trackOperation(() => {
+      const snapshot = config.snapshot()
+      const record =
+        snapshot.worktreeRecords.find((entry) => entry.path === requestedPath) ??
+        snapshot.worktreeRecords.find((entry) => entry.path === path)
+      if (!record) return config.addProject(path)
+      if (record.path !== path) throw new Error('已登记的工作树目录指向已改变，无法打开。')
+      const workspace = snapshot.layout?.workspaces.find(
+        (entry) =>
+          entry.kind === 'git-worktree' &&
+          entry.worktreeId === record.id &&
+          entry.projectPath === record.projectPath,
+      )
+      if (!workspace) throw new Error('该目录仍有工作树登记，但没有可切换的工作区。')
+      return worktrees.withTerminalTarget(
+        { projectPath: workspace.projectPath, workspaceId: workspace.id },
+        (binding) => {
+          assertLifecycle()
+          if (binding.cwd !== path || binding.worktreeId !== record.id)
+            throw new Error('工作树绑定已改变，请重新打开。')
+          return workspace
+        },
+      )
+    })
   })
   handle('project:select', async (value: unknown) => {
     const path = absolutePath(value)

@@ -1,5 +1,7 @@
 import { api, baseWorkspace } from './workspace.fixture'
+import { managedWorktree } from './worktree.fixture'
 import { describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import type { ProjectWorkspace, Result } from '../../../src/shared/contracts'
 import { MAX_TERMINALS } from '../../../src/shared/contracts'
 import { currentWorkspace, useWorkspace } from '../../../src/renderer/src/state/workspace'
@@ -75,6 +77,44 @@ describe('Project opening and grouping', () => {
         before,
       )
       expect(useWorkspace.getState().projectOpenError).toBe(result.ok ? undefined : result.error)
+    }
+  })
+
+  it('focuses the existing worktree without creating a workspace, terminal or group move', async () => {
+    const { record, workspace } = managedWorktree()
+    const base = baseWorkspace(record.projectPath)
+    const tabs = [
+      {
+        id: crypto.randomUUID(),
+        workspaceId: workspace.id,
+        projectPath: record.projectPath,
+        cwd: record.path,
+        title: 'Existing terminal',
+        status: 'running' as const,
+      },
+    ]
+    useWorkspace.setState({
+      projects: [record.projectPath],
+      selectedProject: record.projectPath,
+      selectedWorkspaces: { [record.projectPath]: base.id },
+      workspaces: [base, workspace],
+      tabs,
+      activeTabs: { [workspace.id]: tabs[0].id },
+    })
+    vi.mocked(api.openProject).mockResolvedValueOnce({ ok: true, value: workspace })
+    const info = vi.spyOn(toast, 'info').mockReturnValue('toast')
+    try {
+      await useWorkspace.getState().openProject(crypto.randomUUID())
+      const state = useWorkspace.getState()
+      expect(currentWorkspace(state)).toEqual(workspace)
+      expect(state.workspaces).toEqual([base, workspace])
+      expect(state.projects).toEqual([record.projectPath])
+      expect(state.tabs).toBe(tabs)
+      expect(state.activeTabs[workspace.id]).toBe(tabs[0].id)
+      expect(api.changeProjectGrouping).not.toHaveBeenCalled()
+      expect(info).toHaveBeenCalledExactlyOnceWith('工作树已存在，已切换到该工作区')
+    } finally {
+      info.mockRestore()
     }
   })
 

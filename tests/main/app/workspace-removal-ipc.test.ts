@@ -1,6 +1,8 @@
 import { event, extra, mocks, path, remove, target } from './ipc.fixture'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { realpath } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 describe('Workspace and project removal IPC', () => {
   beforeEach(() => {
@@ -208,6 +210,87 @@ describe('Workspace and project removal IPC', () => {
     mocks.addProject.mockResolvedValueOnce(workspace)
     expect(await mocks.handlers.get('project:open')!(event)).toEqual({ ok: true, value: workspace })
     expect(mocks.addProject).toHaveBeenCalledExactlyOnceWith(project)
+  })
+
+  it('reopens the existing worktree only after validating its binding', async () => {
+    const cwd = await realpath(process.cwd())
+    const record = {
+      id: extra.workspaceId,
+      projectPath: dirname(cwd),
+      path: cwd,
+      repoCommonDir: join(dirname(cwd), '.git'),
+      repoId: 'a'.repeat(24),
+      origin: 'created' as const,
+      registeredAt: new Date().toISOString(),
+    }
+    const workspace = {
+      id: target.workspaceId,
+      projectPath: record.projectPath,
+      kind: 'git-worktree' as const,
+      worktreeId: record.id,
+      name: 'Existing worktree',
+    }
+    mocks.config.projects = [record.projectPath]
+    mocks.config.worktreeRecords = [record]
+    mocks.config.layout = {
+      workspaces: [workspace],
+      tabs: [],
+      selectedWorkspaces: {},
+      activeTabs: {},
+    }
+    mocks.chooseFile.mockResolvedValueOnce({ canceled: false, filePaths: [cwd] })
+    mocks.withTerminalTarget.mockImplementationOnce((workspaceTarget, action) =>
+      Promise.resolve(
+        action({ ...workspaceTarget, cwd, workspaceKind: 'git-worktree', worktreeId: record.id }),
+      ),
+    )
+    const open = mocks.handlers.get('project:open')!
+    expect(await open(event)).toEqual({ ok: true, value: workspace })
+    expect(mocks.withTerminalTarget).toHaveBeenCalledExactlyOnceWith(
+      { projectPath: workspace.projectPath, workspaceId: workspace.id },
+      expect.any(Function),
+    )
+
+    mocks.chooseFile.mockResolvedValueOnce({ canceled: false, filePaths: [cwd] })
+    mocks.withTerminalTarget.mockRejectedValueOnce(new Error('工作树身份已改变'))
+    expect(await open(event)).toEqual({ ok: false, error: '工作树身份已改变' })
+
+    mocks.config.projects = []
+    delete mocks.config.layout
+    mocks.chooseFile.mockResolvedValueOnce({ canceled: false, filePaths: [cwd] })
+    expect(await open(event)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('没有可切换的工作区'),
+    })
+    expect(mocks.addProject).not.toHaveBeenCalled()
+  })
+
+  it('does not add the new target of a replaced worktree path as a project', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'cota-open-worktree-')))
+    try {
+      const registered = join(dir, 'registered')
+      await symlink(process.cwd(), registered, process.platform === 'win32' ? 'junction' : 'dir')
+      mocks.config.worktreeRecords = [
+        {
+          id: extra.workspaceId,
+          projectPath: path,
+          path: registered,
+          repoCommonDir: join(path, '.git'),
+          repoId: 'a'.repeat(24),
+          origin: 'created',
+          registeredAt: new Date().toISOString(),
+        },
+      ]
+      mocks.chooseFile.mockResolvedValueOnce({ canceled: false, filePaths: [registered] })
+
+      expect(await mocks.handlers.get('project:open')!(event)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('工作树目录指向已改变'),
+      })
+      expect(mocks.addProject).not.toHaveBeenCalled()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('rejects untrusted senders before ending terminals', async () => {
