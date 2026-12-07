@@ -24,7 +24,7 @@ export function createAppTray(options: {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       {
-        label: '打开 Cota',
+        label: `打开 ${options.appName}`,
         click: options.showWindow,
       },
       {
