@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
+import { CircleAlert } from 'lucide-react'
+import { revalidateLogic, useForm, useSelector } from '@tanstack/react-form'
 import { unwrap } from '../../../../../shared/contracts'
 import { setupFileLines, worktreeSetupRuleSchema } from '../../../../../shared/worktree-setup'
 import type { WorktreeSetupRule } from '../../../../../shared/worktree-setup'
 import { worktreeSetupFormSchema } from '@/features/workspace/worktree/schemas'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -71,7 +72,7 @@ export function WorktreeSetupRuleDialog({
     },
   })
 
-  const submitting = useStore(form.store, (state) => state.isSubmitting)
+  const submitting = useSelector(form.store, (state) => state.isSubmitting)
 
   useEffect(() => {
     if (!open) return
@@ -239,7 +240,11 @@ export function WorktreeSetupRuleDialog({
           </FieldGroup>
           {error && (
             <Alert className="worktree-setup-rule-save-error" variant="destructive">
-              <AlertDescription className="worktree-setup-rule-save-error-message">
+              <CircleAlert className="worktree-setup-rule-save-error-icon" aria-hidden="true" />
+              <AlertTitle className="worktree-setup-rule-save-error-title">
+                无法保存初始化规则
+              </AlertTitle>
+              <AlertDescription className="worktree-setup-rule-save-error-message wrap-anywhere">
                 {error}
               </AlertDescription>
             </Alert>

@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, GitFork, Pencil, Play, Plus, Terminal, Trash2 } from 'lucide-react'
+import {
+  Check,
+  CircleAlert,
+  Copy,
+  GitFork,
+  Pencil,
+  Play,
+  Plus,
+  Terminal,
+  Trash2,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { unwrap } from '../../../../../shared/contracts'
 import type { QuickCommand } from '../../../../../shared/contracts'
@@ -11,7 +21,7 @@ import { useDialogState } from '@/hooks/use-dialog-state'
 import { LoadingContent } from '@/components/LoadingContent'
 import { QuickCommandDialog } from '@/features/workspace/quick-commands/QuickCommandDialog'
 import { WorktreeSetupRuleDialog } from '@/features/workspace/worktree/WorktreeSetupRuleDialog'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -192,15 +202,19 @@ export function ProjectSettings({ projectPath }: { projectPath: string }) {
           <LoadingContent pending={rulesLoading} label="正在读取初始化规则…" showLabel>
             {rulesError ? (
               <Alert className="project-worktree-setup-error" variant="destructive">
-                <AlertDescription className="project-worktree-setup-error-body flex items-center justify-between gap-3">
-                  <span className="project-worktree-setup-error-message break-words">
-                    {rulesError}
-                  </span>
+                <CircleAlert className="project-worktree-setup-error-icon" aria-hidden="true" />
+                <AlertTitle className="project-worktree-setup-error-title">
+                  无法读取初始化规则
+                </AlertTitle>
+                <AlertDescription className="project-worktree-setup-error-message wrap-anywhere">
+                  {rulesError}
+                </AlertDescription>
+                <AlertAction className="project-worktree-setup-error-action">
                   <Button
                     type="button"
                     variant="outline"
                     size="xs"
-                    className="project-worktree-setup-retry shrink-0"
+                    className="project-worktree-setup-retry"
                     onClick={() => {
                       setRulesLoading(true)
                       setRulesError(undefined)
@@ -209,7 +223,7 @@ export function ProjectSettings({ projectPath }: { projectPath: string }) {
                   >
                     重试
                   </Button>
-                </AlertDescription>
+                </AlertAction>
               </Alert>
             ) : rules.length === 0 ? (
               <Card size="sm" className="project-worktree-setup-card gap-0 py-0">
@@ -457,9 +471,15 @@ export function ProjectSettings({ projectPath }: { projectPath: string }) {
             </AlertDialogDescription>
           </AlertDialogHeader>
           {ruleDeleteError && (
-            <p role="alert" className="worktree-setup-rule-delete-error text-destructive">
-              {ruleDeleteError}
-            </p>
+            <Alert className="worktree-setup-rule-delete-error" variant="destructive">
+              <CircleAlert className="worktree-setup-rule-delete-error-icon" aria-hidden="true" />
+              <AlertTitle className="worktree-setup-rule-delete-error-title">
+                无法删除初始化规则
+              </AlertTitle>
+              <AlertDescription className="worktree-setup-rule-delete-error-message wrap-anywhere">
+                {ruleDeleteError}
+              </AlertDescription>
+            </Alert>
           )}
           <AlertDialogFooter className="worktree-setup-rule-delete-footer">
             <AlertDialogCancel
