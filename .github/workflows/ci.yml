@@ -74,6 +74,7 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
+      statuses: write
     concurrency:
       group: react-doctor-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
@@ -85,4 +86,4 @@ jobs:
       - uses: millionco/react-doctor@v2
         with:
           blocking: none
-          commit-status: false
+          commit-status: true
