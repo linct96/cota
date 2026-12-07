@@ -1,7 +1,9 @@
 import { useShallow } from 'zustand/react/shallow'
 import { useRef, useState } from 'react'
+import { CircleAlert } from 'lucide-react'
 import { useWorkspace } from '@/state/workspace'
 import type { ProjectWorkspace } from '../../../../../shared/contracts'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -82,9 +84,12 @@ export function WorkspaceRemovalDialog({
               `${folderName(pendingWorkspace.projectPath)} / ${pendingWorkspace.name}`)}
         </p>
         {failed && (
-          <p className="workspace-removal-error text-xs text-destructive" role="alert">
-            操作未完成，部分终端可能已结束。请重试。
-          </p>
+          <Alert variant="destructive" className="workspace-removal-error">
+            <CircleAlert className="workspace-removal-error-icon" aria-hidden="true" />
+            <AlertDescription className="workspace-removal-error-message">
+              操作未完成，部分终端可能已结束。请重试。
+            </AlertDescription>
+          </Alert>
         )}
         <AlertDialogFooter className="workspace-removal-footer">
           <AlertDialogCancel

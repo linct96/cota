@@ -37,9 +37,27 @@ const stopTheme = useWorkspace.subscribe((state, previous) => {
     updateTheme()
 })
 const stopNotificationSound = window.desktop.onNotificationSound(playNotificationSound)
-const stopWarnings = window.desktop.onWarning((message) =>
-  toast.warning(message, { id: `app-warning:${message}` }),
-)
+const stopWarnings = window.desktop.onWarning((message) => {
+  const setupMarker = '初始化失败，工作树已保留：'
+  const markerIndex = message.indexOf(setupMarker)
+  if (markerIndex !== -1) {
+    const title = message.slice(0, markerIndex + setupMarker.length - 1)
+    const description = message.slice(markerIndex + setupMarker.length).trim()
+    toast.warning(title, {
+      id: `app-warning:${message}`,
+      description: description || undefined,
+      duration: 12000,
+      action: {
+        label: '复制',
+        onClick: () => {
+          void window.desktop.writeClipboard(message).catch(console.error)
+        },
+      },
+    })
+    return
+  }
+  toast.warning(message, { id: `app-warning:${message}` })
+})
 const stopExitLayout = window.desktop.onExitLayoutRequest(() => {
   useWorkspace.setState({ layoutFrozen: true })
   const state = useWorkspace.getState()

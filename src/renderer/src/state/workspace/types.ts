@@ -12,6 +12,7 @@ import type {
   Shortcut,
   TerminalSession,
   WorkspaceOpener,
+  WorktreeErrorCode,
   WorktreeRecord,
   WorktreeScan,
 } from '../../../../shared/contracts'
@@ -79,6 +80,9 @@ export interface WorkspaceState {
     id: string
     mode: 'delete' | 'unlink'
     path?: string
+    projectPath?: string
+    errorCode?: WorktreeErrorCode
+    operationId?: string
     outcome?: { kind: 'error' | 'warning'; message: string; directoryRemoved?: boolean }
   }
   terminalWorktreeErrorId?: string

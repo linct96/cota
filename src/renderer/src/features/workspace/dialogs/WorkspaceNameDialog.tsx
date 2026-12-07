@@ -1,10 +1,12 @@
 import { useShallow } from 'zustand/react/shallow'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, RefObject } from 'react'
+import { CircleAlert, RefreshCw, TriangleAlert } from 'lucide-react'
 import { revalidateLogic, useForm } from '@tanstack/react-form'
 import { workspaceFormSchema } from '@/features/workspace/dialogs/schemas'
 import { useWorkspace } from '@/state/workspace'
 import type { WorktreeRecord, WorktreeState } from '../../../../../shared/contracts'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -53,6 +55,7 @@ export function WorkspaceNameDialog({
   const [workspaceSaveError, setWorkspaceSaveError] = useState<string>()
   const workspaceSavePending = useRef(false)
   const [checkingWorktree, setCheckingWorktree] = useState(false)
+  const [checkAttempt, setCheckAttempt] = useState(0)
   const editingRecord = workspaceDialog?.worktree
   const editingScan =
     (editingRecord &&
@@ -119,7 +122,7 @@ export function WorkspaceNameDialog({
     return () => {
       disposed = true
     }
-  }, [editingRecord])
+  }, [editingRecord, checkAttempt])
 
   useLayoutEffect(() => {
     if (!workspaceDialog) return
@@ -196,13 +199,44 @@ export function WorkspaceNameDialog({
               className="workspace-worktree-details flex flex-col gap-2 text-xs"
               aria-label="工作树信息"
             >
-              <p className="workspace-worktree-path break-all text-app-muted-foreground">
+              <p className="workspace-worktree-path font-mono text-[0.6875rem] break-all text-app-muted-foreground [unicode-bidi:plaintext]">
                 {abbreviateHomePath(editingRecord.path)}
               </p>
               {!checkingWorktree && editingScan?.error && (
-                <p className="workspace-worktree-scan-error text-destructive" role="alert">
-                  {editingScan.error}
-                </p>
+                <Alert
+                  variant={editingScan.status === 'unavailable' ? 'warning' : 'destructive'}
+                  className="workspace-worktree-scan-error"
+                >
+                  {editingScan.status === 'unavailable' ? (
+                    <TriangleAlert
+                      className="workspace-worktree-scan-error-icon"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <CircleAlert
+                      className="workspace-worktree-scan-error-icon"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <AlertDescription className="workspace-worktree-scan-error-message wrap-anywhere">
+                    {editingScan.error}
+                  </AlertDescription>
+                  <AlertAction className="workspace-worktree-scan-error-action">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="workspace-worktree-rescan"
+                      disabled={
+                        savingWorkspace || !!state.removingWorkspace || state.creatingWorktree
+                      }
+                      onClick={() => setCheckAttempt((attempt) => attempt + 1)}
+                    >
+                      <RefreshCw className="workspace-worktree-rescan-icon" aria-hidden="true" />
+                      重检
+                    </Button>
+                  </AlertAction>
+                </Alert>
               )}
               {(editingRecord.origin === 'linked' || editingScan?.status !== 'ready') && (
                 <Button
@@ -235,9 +269,12 @@ export function WorkspaceNameDialog({
             </section>
           )}
           {workspaceSaveError && (
-            <p role="alert" className="workspace-name-error text-destructive">
-              {workspaceSaveError}
-            </p>
+            <Alert variant="destructive" className="workspace-name-error">
+              <CircleAlert className="workspace-name-error-icon" aria-hidden="true" />
+              <AlertDescription className="workspace-name-error-message wrap-anywhere">
+                {workspaceSaveError}
+              </AlertDescription>
+            </Alert>
           )}
           <DialogFooter className="workspace-name-footer">
             <DialogClose
@@ -245,15 +282,17 @@ export function WorkspaceNameDialog({
               className="workspace-name-cancel"
               disabled={savingWorkspace}
             >
-              取消
+              {worktreeMissing ? '关闭' : '取消'}
             </DialogClose>
-            <Button
-              type="submit"
-              className="workspace-name-confirm"
-              disabled={nameDisabled || !!state.removingWorkspace}
-            >
-              {workspaceDialog?.id ? '保存修改' : '创建工作区'}
-            </Button>
+            {!worktreeMissing && (
+              <Button
+                type="submit"
+                className="workspace-name-confirm"
+                disabled={nameDisabled || !!state.removingWorkspace}
+              >
+                {workspaceDialog?.id ? '保存修改' : '创建工作区'}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

@@ -1,11 +1,12 @@
 import { useShallow } from 'zustand/react/shallow'
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
-import { CopyMinus, CopyPlus, FolderOpen, FolderPlus, ListPlus } from 'lucide-react'
+import { CircleAlert, CopyMinus, CopyPlus, FolderOpen, FolderPlus, ListPlus } from 'lucide-react'
 import { nextWorkspaceName, useWorkspace } from '@/state/workspace'
 import { ShortcutKbd } from '@/components/ShortcutKbd'
 import { useLeftPanel } from '@/state/left-panel-store'
 import { WorktreeDialog } from '@/features/workspace/worktree/WorktreeDialog'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -287,9 +288,14 @@ export const ProjectSidebar = memo(function ProjectSidebar({
             </div>
           </div>
           {(groupingError || state.projectOpenError) && (
-            <p className="project-grouping-error px-4 pb-2 text-xs text-destructive" role="alert">
-              {state.projectOpenError || groupingError}
-            </p>
+            <div className="project-grouping-error-wrap px-2 pb-2">
+              <Alert variant="destructive" className="project-grouping-error">
+                <CircleAlert className="project-grouping-error-icon" aria-hidden="true" />
+                <AlertDescription className="project-grouping-error-message wrap-anywhere">
+                  {state.projectOpenError || groupingError}
+                </AlertDescription>
+              </Alert>
+            </div>
           )}
           <ScrollArea className="project-list-scroll-area min-h-0 min-w-0 flex-1 [&_.ui-scroll-area-content]:min-w-0!">
             <nav className="project-list flex min-w-0 flex-col gap-2 p-2" aria-label="项目列表">

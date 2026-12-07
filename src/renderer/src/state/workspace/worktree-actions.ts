@@ -130,7 +130,7 @@ export const createWorktreeActions: StateCreator<
     async removeWorktree(id, mode) {
       if (get().removingWorkspace || get().creatingWorktree) return false
       const record = get().worktreeRecords.find((entry) => entry.id === id)
-      const removal = { id, mode, path: record?.path }
+      const removal = { id, mode, path: record?.path, projectPath: record?.projectPath }
       set({ removingWorkspace: id, worktreeRemoval: removal })
       try {
         const result =
@@ -177,6 +177,8 @@ export const createWorktreeActions: StateCreator<
         return true
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
+        const errorCode = error instanceof ResultError ? error.code : undefined
+        const operationId = error instanceof ResultError ? error.details?.operationId : undefined
         const directoryRemoved =
           error instanceof ResultError && error.details?.gitState === 'removed'
         set((state) => {
@@ -185,6 +187,8 @@ export const createWorktreeActions: StateCreator<
           return {
             worktreeRemoval: {
               ...removal,
+              ...(errorCode ? { errorCode } : {}),
+              ...(operationId ? { operationId } : {}),
               outcome: { kind: 'error', message, directoryRemoved },
             },
             ...(directoryRemoved &&

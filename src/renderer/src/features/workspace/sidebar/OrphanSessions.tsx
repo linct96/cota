@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { CircleAlert } from 'lucide-react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { abbreviateHomePath } from '@/lib/utils'
@@ -57,9 +59,12 @@ export function OrphanSessions() {
           </div>
         ))}
         {error && (
-          <p className="orphan-session-error text-xs text-destructive break-words" role="alert">
-            {error}
-          </p>
+          <Alert variant="destructive" className="orphan-session-error mt-1">
+            <CircleAlert className="orphan-session-error-icon" aria-hidden="true" />
+            <AlertDescription className="orphan-session-error-message wrap-anywhere">
+              {error}
+            </AlertDescription>
+          </Alert>
         )}
       </CollapsibleContent>
     </Collapsible>

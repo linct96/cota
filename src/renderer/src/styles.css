@@ -214,6 +214,41 @@ body,
 .app-error-message {
   color: var(--text-normal);
 }
+.ui-alert[data-variant='destructive'] {
+  background-color: color-mix(in oklab, var(--destructive) 6%, var(--background));
+  border-color: color-mix(in oklab, var(--destructive) 24%, var(--border));
+}
+.dark .ui-alert[data-variant='destructive'] {
+  background-color: color-mix(in oklab, var(--destructive) 10%, var(--background));
+  border-color: color-mix(in oklab, var(--destructive) 32%, var(--border));
+}
+.ui-alert[data-variant='destructive'] .ui-alert-description {
+  color: color-mix(in oklab, var(--foreground) 86%, var(--destructive));
+}
+.ui-alert[data-variant='destructive'][data-critical='true'] {
+  background-color: color-mix(in oklab, var(--destructive) 10%, var(--background));
+  border-color: color-mix(in oklab, var(--destructive) 42%, var(--border));
+}
+.dark .ui-alert[data-variant='destructive'][data-critical='true'] {
+  background-color: color-mix(in oklab, var(--destructive) 14%, var(--background));
+  border-color: color-mix(in oklab, var(--destructive) 48%, var(--border));
+}
+.ui-alert[data-variant='warning'] {
+  background-color: color-mix(in oklab, var(--warning) 8%, var(--background));
+  border-color: color-mix(in oklab, var(--warning) 28%, var(--border));
+}
+.dark .ui-alert[data-variant='warning'] {
+  background-color: color-mix(in oklab, var(--warning) 11%, var(--background));
+  border-color: color-mix(in oklab, var(--warning) 34%, var(--border));
+}
+.ui-alert[data-variant='warning'] .ui-alert-description {
+  color: color-mix(in oklab, var(--foreground) 88%, var(--warning));
+}
+.worktree-error-meta {
+  border-color: color-mix(in oklab, var(--border) 85%, transparent);
+  background-color: color-mix(in oklab, var(--muted) 65%, var(--background));
+  color: var(--app-muted-foreground);
+}
 .terminal-empty-media[data-tone='destructive'] {
   background-color: color-mix(in oklab, var(--destructive) 10%, var(--card));
   border: 1px solid color-mix(in oklab, var(--destructive) 24%, var(--border));

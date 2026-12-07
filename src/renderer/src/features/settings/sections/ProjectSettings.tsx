@@ -530,9 +530,13 @@ export function ProjectSettings({ projectPath }: { projectPath: string }) {
             </AlertDialogDescription>
           </AlertDialogHeader>
           {cmdDeleteError && (
-            <p role="alert" className="quick-command-delete-error text-destructive">
-              {cmdDeleteError}
-            </p>
+            <Alert className="quick-command-delete-error" variant="destructive">
+              <CircleAlert className="quick-command-delete-error-icon" aria-hidden="true" />
+              <AlertTitle className="quick-command-delete-error-title">无法删除快捷命令</AlertTitle>
+              <AlertDescription className="quick-command-delete-error-message wrap-anywhere">
+                {cmdDeleteError}
+              </AlertDescription>
+            </Alert>
           )}
           <AlertDialogFooter className="quick-command-delete-footer">
             <AlertDialogCancel className="quick-command-delete-cancel" disabled={cmdDeletePending}>

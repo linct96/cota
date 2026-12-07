@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { GitBranch } from 'lucide-react'
+import { Check, CircleAlert, Copy, GitBranch, ShieldAlert, TriangleAlert } from 'lucide-react'
 import { unwrap } from '../../../shared/contracts'
 import type { ConfirmationRequest } from '../../../shared/contracts'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,7 +14,9 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { abbreviateHomePath, cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { parseWorktreeErrorMessage } from '@/lib/worktree-error'
+import { abbreviateHomePath } from '@/lib/utils'
 import { useWorkspace } from '@/state/workspace'
 
 export function ConfirmationDialog() {
@@ -26,6 +29,7 @@ export function ConfirmationDialog() {
   const [error, setError] = useState<string>()
   const [responding, setResponding] = useState(false)
   const [exiting, setExiting] = useState(false)
+  const [copiedDiag, setCopiedDiag] = useState(false)
   const responsePending = useRef(false)
   const cancelButton = useRef<HTMLButtonElement | null>(null)
   const descriptionId = useId()
@@ -42,12 +46,16 @@ export function ConfirmationDialog() {
     confirmation ?? (!activeRemoval && !request?.worktreeRemovalId ? request : null)
   const actionName = activeRemoval?.mode === 'unlink' ? '移除工作区' : '删除工作树'
   const title = outcome
-    ? outcome.kind === 'warning' || outcome.directoryRemoved
+    ? outcome.kind === 'warning'
       ? '工作树目录已删除'
-      : `无法${actionName}`
+      : outcome.directoryRemoved
+        ? '目录已删除，但登记保存失败'
+        : `无法${actionName}`
     : displayRequest?.title || actionName
+  const parsedOutcome = outcome
+    ? parseWorktreeErrorMessage(outcome.message, { operationId: activeRemoval.operationId })
+    : undefined
   const description =
-    outcome?.message ??
     displayRequest?.description ??
     (worktreeRequest && replyChoice !== undefined
       ? replyChoice
@@ -55,11 +63,29 @@ export function ConfirmationDialog() {
         : '正在取消…'
       : '正在检查工作树…')
   const detail =
-    displayRequest?.detail || (activeRemoval?.path ? { path: activeRemoval.path } : undefined)
+    displayRequest?.detail ||
+    (activeRemoval?.path || parsedOutcome?.path
+      ? { path: activeRemoval?.path || parsedOutcome?.path }
+      : undefined)
   const notices = displayRequest?.notices
   const focusDismiss = open && !!activeRemoval && !busy && !responding
   const detailId = detail?.label || detail?.path ? `${descriptionId}-detail` : ''
   const noticesId = notices?.length ? `${descriptionId}-notices` : ''
+  const bridgeUnlinkId =
+    outcome &&
+    outcome.kind === 'error' &&
+    activeRemoval.mode === 'delete' &&
+    (activeRemoval.errorCode === 'REMOVAL_BLOCKED' || outcome.directoryRemoved)
+      ? activeRemoval.id
+      : undefined
+  const retryDeleteId =
+    outcome &&
+    outcome.kind === 'error' &&
+    activeRemoval.mode === 'delete' &&
+    activeRemoval.errorCode === 'REMOVAL_BLOCKED'
+      ? activeRemoval.id
+      : undefined
+  const hasRecoveryActions = !!bridgeUnlinkId || !!retryDeleteId
 
   useEffect(
     () =>
@@ -83,6 +109,17 @@ export function ConfirmationDialog() {
     if (focusDismiss) cancelButton.current?.focus()
   }, [focusDismiss, outcome])
 
+  useEffect(() => {
+    if (!copiedDiag) return
+    const timer = window.setTimeout(() => setCopiedDiag(false), 1500)
+    return () => window.clearTimeout(timer)
+  }, [copiedDiag])
+
+  function dismissOutcome() {
+    setDialog({ request: null, open: false })
+    useWorkspace.setState({ worktreeRemoval: undefined })
+  }
+
   async function respond(confirmed: boolean) {
     if (!open || !confirmation || responsePending.current) return
     responsePending.current = true
@@ -101,14 +138,22 @@ export function ConfirmationDialog() {
     }
   }
 
+  function copyDiagnostic() {
+    if (!outcome) return
+    void window.desktop
+      .writeClipboard(outcome.message)
+      .then(unwrap)
+      .then(() => setCopiedDiag(true))
+      .catch(console.error)
+  }
+
   return (
     <AlertDialog
       open={open}
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) return
         if (outcome && !responding) {
-          setDialog({ request: null, open: false })
-          useWorkspace.setState({ worktreeRemoval: undefined })
+          dismissOutcome()
           return
         }
         details.cancel()
@@ -126,17 +171,65 @@ export function ConfirmationDialog() {
       >
         <AlertDialogHeader className="app-confirmation-header">
           <AlertDialogTitle className="app-confirmation-title">{title}</AlertDialogTitle>
-          <AlertDialogDescription
-            id={descriptionId}
-            role={outcome?.kind === 'error' ? 'alert' : busy || outcome ? 'status' : undefined}
-            className={cn(
-              'app-confirmation-description max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words',
-              outcome?.kind === 'error' && 'text-destructive',
-            )}
-          >
-            {description}
-          </AlertDialogDescription>
+          {!outcome && (
+            <AlertDialogDescription
+              id={descriptionId}
+              role={busy ? 'status' : undefined}
+              className="app-confirmation-description max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words"
+            >
+              {description}
+            </AlertDialogDescription>
+          )}
         </AlertDialogHeader>
+        {outcome && parsedOutcome && (
+          <div className="app-confirmation-outcome-group flex min-w-0 flex-col gap-2">
+            <Alert
+              variant={outcome.kind === 'warning' ? 'warning' : 'destructive'}
+              data-critical={outcome.directoryRemoved || undefined}
+              className="app-confirmation-outcome"
+            >
+              {outcome.kind === 'warning' ? (
+                <TriangleAlert className="app-confirmation-outcome-icon" aria-hidden="true" />
+              ) : outcome.directoryRemoved ? (
+                <ShieldAlert className="app-confirmation-outcome-icon" aria-hidden="true" />
+              ) : (
+                <CircleAlert className="app-confirmation-outcome-icon" aria-hidden="true" />
+              )}
+              <AlertDescription
+                id={descriptionId}
+                className="app-confirmation-description max-h-[40vh] overflow-y-auto whitespace-pre-wrap break-words"
+              >
+                {parsedOutcome.summary}
+              </AlertDescription>
+            </Alert>
+            {parsedOutcome.operationId && (
+              <div className="worktree-error-meta flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[0.6875rem]">
+                <span className="worktree-error-operation-id min-w-0 truncate font-mono [unicode-bidi:plaintext]">
+                  操作：{parsedOutcome.operationId}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="worktree-error-copy shrink-0"
+                  onClick={copyDiagnostic}
+                >
+                  {copiedDiag ? (
+                    <>
+                      <Check className="worktree-error-copy-icon" aria-hidden="true" />
+                      已复制
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="worktree-error-copy-icon" aria-hidden="true" />
+                      复制诊断
+                    </>
+                  )}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
         {detailId && detail && (
           <div id={detailId} className="app-confirmation-detail flex min-w-0 flex-col gap-1">
             {detail.label && (
@@ -176,17 +269,46 @@ export function ConfirmationDialog() {
           </div>
         )}
         {error && confirmation && (
-          <p role="alert" className="app-confirmation-error text-xs text-destructive">
-            {error}
-          </p>
+          <Alert variant="destructive" className="app-confirmation-error">
+            <CircleAlert className="app-confirmation-error-icon" aria-hidden="true" />
+            <AlertDescription className="app-confirmation-error-message wrap-anywhere">
+              {error}
+            </AlertDescription>
+          </Alert>
         )}
         <AlertDialogFooter className="app-confirmation-footer">
+          {bridgeUnlinkId && (
+            <Button
+              type="button"
+              variant="outline"
+              className="app-confirmation-unlink-fallback sm:mr-auto"
+              onClick={() => {
+                dismissOutcome()
+                void useWorkspace.getState().removeWorktree(bridgeUnlinkId, 'unlink')
+              }}
+            >
+              仅移除工作区
+            </Button>
+          )}
+          {retryDeleteId && (
+            <Button
+              type="button"
+              variant="outline"
+              className="app-confirmation-retry"
+              onClick={() => {
+                dismissOutcome()
+                void useWorkspace.getState().removeWorktree(retryDeleteId, 'delete')
+              }}
+            >
+              重试检查
+            </Button>
+          )}
           <AlertDialogCancel
             ref={cancelButton}
             className="app-confirmation-cancel"
             disabled={responding || busy}
           >
-            {busy || displayRequest?.confirmLabel ? '取消' : '知道了'}
+            {busy || displayRequest?.confirmLabel ? '取消' : hasRecoveryActions ? '关闭' : '知道了'}
           </AlertDialogCancel>
           {confirmation?.confirmLabel && (
             <AlertDialogAction

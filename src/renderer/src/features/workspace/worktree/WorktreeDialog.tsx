@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CircleAlert } from 'lucide-react'
+import { Check, CircleAlert, Copy, ShieldAlert, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { useGitBranches } from '@/state/git-branches-store'
 import { z } from 'zod'
@@ -12,6 +12,8 @@ import { worktreeBranchSegment } from '../../../../../shared/worktree-names'
 import { useWorkspace } from '@/state/workspace'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { parseWorktreeErrorMessage } from '@/lib/worktree-error'
+import { abbreviateHomePath } from '@/lib/utils'
 import {
   Dialog,
   DialogContent,
@@ -66,6 +68,7 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
   const [planAttempt, setPlanAttempt] = useState(0)
   const [rechecking, setRechecking] = useState(false)
   const [scanMessage, setScanMessage] = useState<string>()
+  const [copiedDiag, setCopiedDiag] = useState(false)
   const criticalError =
     operationError?.stage === 'create' ? partialCreationError(operationError.error) : undefined
   const submitting = useRef(false)
@@ -103,7 +106,10 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
               : setupRules?.find((rule) => rule.id === value.setupRuleId),
         })
         if (result.setupError) {
-          toast.error('工作树已创建，但无法启动初始化', { description: result.setupError })
+          toast.error('工作树已创建，但无法启动初始化', {
+            description: result.setupError,
+            duration: 10000,
+          })
         }
         setOpen(false)
       } catch (failure) {
@@ -233,6 +239,22 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
     plan && plan.name === name.trim() && plan.branchName === branchName && plan.baseRef === baseRef
   const alertMessage =
     criticalError?.message || repositoryError || suggestionError || operationError?.error.message
+  const parsedAlert = alertMessage
+    ? parseWorktreeErrorMessage(alertMessage, {
+        path:
+          criticalError?.details?.path ||
+          (operationError?.error instanceof ResultError
+            ? operationError.error.details?.path
+            : undefined),
+        operationId:
+          criticalError?.details?.operationId ||
+          (operationError?.error instanceof ResultError
+            ? operationError.error.details?.operationId
+            : undefined),
+      })
+    : undefined
+  const alertVariant =
+    !criticalError && !repositoryError && !!suggestionError ? 'warning' : 'destructive'
   const alertTitle = criticalError
     ? criticalError.code === 'CONFIG_PERSIST_FAILED'
       ? '工作树已创建，但登记保存失败'
@@ -244,6 +266,21 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
         : operationError?.stage === 'plan'
           ? '无法检查工作树'
           : '无法创建工作树'
+
+  useEffect(() => {
+    if (!copiedDiag) return
+    const timer = window.setTimeout(() => setCopiedDiag(false), 1500)
+    return () => window.clearTimeout(timer)
+  }, [copiedDiag])
+
+  function copyAlertDiagnostic() {
+    if (!alertMessage) return
+    void window.desktop
+      .writeClipboard(alertMessage)
+      .then(unwrap)
+      .then(() => setCopiedDiag(true))
+      .catch(console.error)
+  }
 
   function retryCheck() {
     if (repositoryError || !baseRef || form.getFieldMeta('baseRef')?.errorMap.onServer)
@@ -545,35 +582,85 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
               )}
             </form.Field>
           </FieldGroup>
-          {alertMessage && (
-            <Alert className="worktree-create-error" variant="destructive">
-              <CircleAlert className="worktree-create-error-icon" aria-hidden="true" />
-              <AlertTitle className="worktree-create-error-title">{alertTitle}</AlertTitle>
-              <AlertDescription className="worktree-create-error-message wrap-anywhere whitespace-pre-line">
-                {alertMessage}
-                {scanMessage && (
-                  <output className="worktree-recheck-result mt-1 block">{scanMessage}</output>
+          {parsedAlert && (
+            <div className="worktree-create-error-group flex min-w-0 flex-col gap-2">
+              <Alert
+                className="worktree-create-error"
+                variant={alertVariant}
+                data-critical={criticalError ? 'true' : undefined}
+              >
+                {criticalError ? (
+                  <ShieldAlert className="worktree-create-error-icon" aria-hidden="true" />
+                ) : alertVariant === 'warning' ? (
+                  <TriangleAlert className="worktree-create-error-icon" aria-hidden="true" />
+                ) : (
+                  <CircleAlert className="worktree-create-error-icon" aria-hidden="true" />
                 )}
-              </AlertDescription>
-              <AlertAction className="worktree-create-error-action">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  className="worktree-replan-button"
-                  disabled={
-                    pending || (!criticalError && !repositoryError && !suggestionError && !canPlan)
-                  }
-                  onClick={criticalError ? () => void recheckWorktree() : retryCheck}
-                >
-                  {rechecking
-                    ? '重检中…'
-                    : !criticalError && (repositoryError || suggestionError)
-                      ? '重试'
-                      : '重检'}
-                </Button>
-              </AlertAction>
-            </Alert>
+                <AlertTitle className="worktree-create-error-title">{alertTitle}</AlertTitle>
+                <AlertDescription className="worktree-create-error-message wrap-anywhere whitespace-pre-line">
+                  {parsedAlert.summary}
+                  {scanMessage && (
+                    <output className="worktree-recheck-result mt-1.5 block font-medium text-foreground">
+                      {scanMessage}
+                    </output>
+                  )}
+                </AlertDescription>
+                <AlertAction className="worktree-create-error-action">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    className="worktree-replan-button"
+                    disabled={
+                      pending ||
+                      (!criticalError && !repositoryError && !suggestionError && !canPlan)
+                    }
+                    onClick={criticalError ? () => void recheckWorktree() : retryCheck}
+                  >
+                    {rechecking
+                      ? '重检中…'
+                      : !criticalError && (repositoryError || suggestionError)
+                        ? '重试'
+                        : '重检'}
+                  </Button>
+                </AlertAction>
+              </Alert>
+              {(parsedAlert.path || parsedAlert.operationId) && (
+                <div className="worktree-error-meta flex items-start justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[0.6875rem]">
+                  <div className="worktree-error-meta-lines flex min-w-0 flex-1 flex-col gap-0.5 font-mono [unicode-bidi:plaintext]">
+                    {parsedAlert.path && (
+                      <span className="worktree-error-path wrap-anywhere">
+                        目录：{abbreviateHomePath(parsedAlert.path)}
+                      </span>
+                    )}
+                    {parsedAlert.operationId && (
+                      <span className="worktree-error-operation-id truncate">
+                        操作：{parsedAlert.operationId}
+                      </span>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="worktree-error-copy shrink-0"
+                    onClick={copyAlertDiagnostic}
+                  >
+                    {copiedDiag ? (
+                      <>
+                        <Check className="worktree-error-copy-icon" aria-hidden="true" />
+                        已复制
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="worktree-error-copy-icon" aria-hidden="true" />
+                        复制诊断
+                      </>
+                    )}
+                  </Button>
+                </div>
+              )}
+            </div>
           )}
           <DialogFooter className="worktree-create-footer">
             <Button
