@@ -47,7 +47,33 @@ describe.skipIf(!gitAvailable)('file explorer (requires Git)', () => {
     await writeFile(join(root, '.env'), 'TOKEN=fixture')
     await writeFile(join(root, 'file10.txt'), 'ten')
     await writeFile(join(root, 'file2.txt'), 'two')
-    expect((await files.list(root, '')).map((entry) => entry.name)).toEqual([
+    for (const name of ['dir10', 'dir3', 'dir2', 'dir1']) await mkdir(join(root, name))
+    const location = files.location.bind(files)
+    let pending = 0
+    let peak = 0
+    vi.spyOn(files, 'location').mockImplementation(async (...args) => {
+      if (args[1] === '') return location(...args)
+      peak = Math.max(peak, ++pending)
+      try {
+        return await location(...args)
+      } finally {
+        pending--
+      }
+    })
+    const entries = await files.list(root, '')
+    expect(peak).toBe(4)
+    expect(entries.filter((entry) => entry.empty).map((entry) => entry.name)).toEqual([
+      'dir1',
+      'dir2',
+      'dir3',
+      'dir10',
+      'src',
+    ])
+    expect(entries.map((entry) => entry.name)).toEqual([
+      'dir1',
+      'dir2',
+      'dir3',
+      'dir10',
       'src',
       '.env',
       'file2.txt',

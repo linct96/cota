@@ -8,6 +8,7 @@ import type { FileExplorerPreferences } from '../../shared/contracts'
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024
 const MAX_DIRECTORY_ENTRIES = 10000
+const DIRECTORY_PROBE_CONCURRENCY = 4
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 export function explorerPath(value: unknown): string {
@@ -67,13 +68,18 @@ export class FileExplorerService {
 
   async list(root: string, value: unknown): Promise<FileEntry[]> {
     const entries = await this.listEntries(root, value)
-    for (const entry of entries) {
-      if (entry.kind !== 'directory') continue
-      try {
-        entry.empty = await this.isEmpty(root, entry.path)
-      } catch {
-        // Unreadable or changing directories must retain their expand/retry action.
-      }
+    const directories = entries.filter((entry) => entry.kind === 'directory')
+    // Bound concurrent filesystem reads and Git ignore checks for wide directories.
+    for (let i = 0; i < directories.length; i += DIRECTORY_PROBE_CONCURRENCY) {
+      await Promise.all(
+        directories.slice(i, i + DIRECTORY_PROBE_CONCURRENCY).map(async (entry) => {
+          try {
+            entry.empty = await this.isEmpty(root, entry.path)
+          } catch {
+            // Unreadable or changing directories must retain their expand/retry action.
+          }
+        }),
+      )
     }
     return entries
   }
