@@ -8,7 +8,6 @@ import type {
   Preferences,
   ProjectWorkspace,
   QuickCommand,
-  Result,
   ShellActivity,
   Shortcut,
   TerminalSession,
@@ -76,14 +75,21 @@ export interface WorkspaceState {
   focusVersion: number
   worktreeRecords: WorktreeRecord[]
   worktreeScans: Partial<Record<string, WorktreeScan>>
-  worktreeError?: string
+  worktreeRemoval?: {
+    id: string
+    mode: 'delete' | 'unlink'
+    path?: string
+    outcome?: { kind: 'error' | 'warning'; message: string; directoryRemoved?: boolean }
+  }
+  terminalWorktreeErrorId?: string
+  worktreeCreationScanError?: { workspaceId: string; projectPath: string; message: string }
   orphanSessions: TerminalSession[]
   creatingWorktree: boolean
   createGitWorktree: (
     input: CreateWorktreeRequest & { planId: string },
   ) => Promise<CreateWorktreeResult>
-  refreshWorktrees: (path: string) => Promise<Result<WorktreeScan> | undefined>
-  removeWorktree: (id: string, deleteBranch?: boolean, unlink?: boolean) => Promise<void>
+  refreshWorktrees: (path: string) => Promise<WorktreeScan | undefined>
+  removeWorktree: (id: string, mode: 'delete' | 'unlink') => Promise<boolean>
   bootstrap: () => Promise<void>
   openProject: (groupId?: string) => Promise<void>
   selectProject: (path: string, workspaceId?: string) => Promise<boolean>

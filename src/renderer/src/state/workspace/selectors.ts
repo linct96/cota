@@ -30,6 +30,17 @@ export function currentWorkspace(
   )
 }
 
+export function workspaceWorktree(
+  state: Pick<WorkspaceState, 'worktreeScans'>,
+  workspace: ProjectWorkspace,
+) {
+  return workspace.kind === 'git-worktree'
+    ? state.worktreeScans[workspace.projectPath]?.entries.find(
+        (entry) => entry.record.id === workspace.worktreeId,
+      )
+    : undefined
+}
+
 export function terminalTabId(state: Pick<WorkspaceState, 'terminalLayouts'>, id: string): string {
   return (
     state.terminalLayouts.find(

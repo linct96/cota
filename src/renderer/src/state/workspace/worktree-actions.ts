@@ -1,5 +1,5 @@
 import { removeTerminalPanes } from '../../../../shared/terminal-layout'
-import { MAX_TERMINALS, unwrap } from '../../../../shared/contracts'
+import { MAX_TERMINALS, ResultError, unwrap } from '../../../../shared/contracts'
 import type { CreateWorktreeResult } from '../../../../shared/contracts'
 import type { StateCreator } from 'zustand'
 import type { TerminalTab, WorkspaceState } from './types'
@@ -13,12 +13,19 @@ export const createWorktreeActions: StateCreator<
 > = (set, get) => {
   const scanRequests = new Map<string, number>()
 
-  function adoptWorktree({ record, workspace, worktree }: CreateWorktreeResult): void {
+  function adoptWorktree(
+    { record, workspace, worktree }: CreateWorktreeResult,
+    scanError?: string,
+  ): void {
     set((state) => {
       const scan = state.worktreeScans[record.projectPath]
+      const scannedEntry = scan?.entries.find((entry) => entry.record.id === record.id)
       const existing = state.tabs.find((tab) => tab.workspaceId === workspace.id)
       const tab: TerminalTab | undefined =
-        !existing && state.tabs.length < MAX_TERMINALS
+        !scanError &&
+        scannedEntry?.status === 'ready' &&
+        !existing &&
+        state.tabs.length < MAX_TERMINALS
           ? {
               id: crypto.randomUUID(),
               projectPath: record.projectPath,
@@ -39,13 +46,17 @@ export const createWorktreeActions: StateCreator<
         tabs: tab ? [...state.tabs, tab] : state.tabs,
         activeTabs: tab ? { ...state.activeTabs, [workspace.id]: tab.id } : state.activeTabs,
         focusVersion: state.focusVersion + 1,
-        worktreeError:
-          !existing && !tab
-            ? 'Worktree 已就绪；终端已达上限，请关闭一个标签后新建终端。'
-            : undefined,
+        ...(scanError && {
+          worktreeCreationScanError: {
+            workspaceId: workspace.id,
+            projectPath: record.projectPath,
+            message: scanError,
+          },
+        }),
         worktreeScans: {
           ...state.worktreeScans,
           [record.projectPath]: {
+            ...scan,
             repository: scan?.repository || {
               status: 'ready',
               projectPath: record.projectPath,
@@ -56,7 +67,7 @@ export const createWorktreeActions: StateCreator<
             external: scan?.external.filter((entry) => entry.path !== record.path) || [],
             entries: [
               ...(scan?.entries.filter((entry) => entry.record.id !== record.id) || []),
-              { record, worktree, status: 'ready' },
+              scannedEntry || { record, worktree, status: 'ready' },
             ],
           },
         },
@@ -67,14 +78,19 @@ export const createWorktreeActions: StateCreator<
     async createGitWorktree(input) {
       if (get().creatingWorktree || get().removingWorkspace)
         throw new Error('正在处理另一个 Worktree 操作。')
-      set({ creatingWorktree: true, worktreeError: undefined })
+      set({ creatingWorktree: true })
       try {
         unwrap(await window.desktop.selectProject(input.projectPath))
         const result = unwrap(await window.desktop.createGitWorktree(input))
-        adoptWorktree(result)
-        await get()
+        const scanError = await get()
           .refreshWorktrees(input.projectPath)
-          .catch((error) => set({ worktreeError: error.message }))
+          .then(
+            (scan) =>
+              scan?.error ||
+              (scan && scan.repository.status !== 'ready' ? scan.repository.error : undefined),
+          )
+          .catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+        adoptWorktree(result, scanError)
         return result
       } finally {
         set({ creatingWorktree: false })
@@ -84,41 +100,48 @@ export const createWorktreeActions: StateCreator<
     async refreshWorktrees(path) {
       const request = (scanRequests.get(path) || 0) + 1
       scanRequests.set(path, request)
-      const result = await window.desktop.scanWorktrees(path)
+      const response = await window.desktop.scanWorktrees(path)
       if (scanRequests.get(path) !== request) return
-      if (!result.ok) {
-        set({ worktreeError: result.error })
-        return result
-      }
+      const result = unwrap(response)
       set((state) => {
         const previous = state.worktreeScans[path]
         const scan = {
-          ...result.value,
+          ...result,
           external:
-            result.value.error || result.value.repository.status !== 'ready'
-              ? previous?.external || result.value.external
-              : result.value.external,
-          entries: result.value.entries.map((entry) => ({
-            ...entry,
-            worktree:
-              entry.worktree ||
-              previous?.entries.find((old) => old.record.id === entry.record.id)?.worktree,
-          })),
+            result.error || result.repository.status !== 'ready'
+              ? previous?.external || result.external
+              : result.external,
+          entries: result.entries.map((entry) => {
+            const old = previous?.entries.find(({ record }) => record.id === entry.record.id)
+            if (entry.status === 'unavailable' && old?.status === 'missing') return old
+            return { ...entry, worktree: entry.worktree || old?.worktree }
+          }),
         }
-        return { worktreeScans: { ...state.worktreeScans, [path]: scan } }
+        return {
+          worktreeScans: { ...state.worktreeScans, [path]: scan },
+          ...(state.worktreeCreationScanError?.projectPath === path &&
+            result.repository.status === 'ready' &&
+            !result.error && { worktreeCreationScanError: undefined }),
+        }
       })
       return result
     },
 
-    async removeWorktree(id, deleteBranch = true, unlink = false) {
-      if (get().removingWorkspace || get().creatingWorktree) return
-      set({ removingWorkspace: id, worktreeError: undefined })
+    async removeWorktree(id, mode) {
+      if (get().removingWorkspace || get().creatingWorktree) return false
       const record = get().worktreeRecords.find((entry) => entry.id === id)
+      const removal = { id, mode, path: record?.path }
+      set({ removingWorkspace: id, worktreeRemoval: removal })
       try {
-        const result = unlink
-          ? { removed: unwrap(await window.desktop.unlinkGitWorktree(id)) }
-          : unwrap(await window.desktop.removeGitWorktree(id, deleteBranch))
-        if (!result.removed) return
+        const result =
+          mode === 'unlink'
+            ? { removed: unwrap(await window.desktop.unlinkGitWorktree(id)) }
+            : unwrap(await window.desktop.removeGitWorktree(id, true))
+        if (!result.removed) {
+          set({ worktreeRemoval: undefined })
+          return false
+        }
+        const warning = 'warning' in result ? result.warning : undefined
         set((state) => {
           const removed = new Set(
             state.workspaces
@@ -146,15 +169,50 @@ export const createWorktreeActions: StateCreator<
             activeTabs: Object.fromEntries(
               Object.entries(state.activeTabs).filter(([workspaceId]) => !removed.has(workspaceId)),
             ),
-            worktreeError: 'warning' in result ? result.warning : undefined,
+            worktreeRemoval: warning
+              ? { ...removal, outcome: { kind: 'warning', message: warning } }
+              : undefined,
           }
         })
+        return true
       } catch (error) {
-        set({ worktreeError: (error as Error).message })
-        throw error
+        const message = error instanceof Error ? error.message : String(error)
+        const directoryRemoved =
+          error instanceof ResultError && error.details?.gitState === 'removed'
+        set((state) => {
+          const projectPath = record?.projectPath
+          const scan = projectPath ? state.worktreeScans[projectPath] : undefined
+          return {
+            worktreeRemoval: {
+              ...removal,
+              outcome: { kind: 'error', message, directoryRemoved },
+            },
+            ...(directoryRemoved &&
+              record && {
+                worktreeScans: {
+                  ...state.worktreeScans,
+                  [record.projectPath]: {
+                    ...scan,
+                    repository: scan?.repository ?? {
+                      status: 'unavailable',
+                      projectPath: record.projectPath,
+                      code: 'REPOSITORY_UNAVAILABLE',
+                      error: message,
+                    },
+                    external: scan?.external ?? [],
+                    entries: [
+                      ...(scan?.entries.filter((entry) => entry.record.id !== id) ?? []),
+                      { record, status: 'missing', error: message },
+                    ],
+                  },
+                },
+              }),
+          }
+        })
+        return false
       } finally {
         set({ removingWorkspace: undefined })
-        if (record) await get().refreshWorktrees(record.projectPath).catch(console.error)
+        if (record) void get().refreshWorktrees(record.projectPath).catch(console.error)
       }
     },
   }

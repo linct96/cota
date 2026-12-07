@@ -13,20 +13,53 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { abbreviateHomePath } from '@/lib/utils'
+import { abbreviateHomePath, cn } from '@/lib/utils'
+import { useWorkspace } from '@/state/workspace'
 
 export function ConfirmationDialog() {
-  const [{ request, open }, setDialog] = useState<{
+  const removal = useWorkspace((state) => state.worktreeRemoval)
+  const [{ request, open: awaitingReply, confirmed: replyChoice }, setDialog] = useState<{
     request: ConfirmationRequest | null
     open: boolean
+    confirmed?: boolean
   }>({ request: null, open: false })
   const [error, setError] = useState<string>()
   const [responding, setResponding] = useState(false)
+  const [exiting, setExiting] = useState(false)
   const responsePending = useRef(false)
   const cancelButton = useRef<HTMLButtonElement | null>(null)
   const descriptionId = useId()
-  const detailId = request?.detail?.label || request?.detail?.path ? `${descriptionId}-detail` : ''
-  const noticesId = request?.notices?.length ? `${descriptionId}-notices` : ''
+  const worktreeRequest = request?.worktreeRemovalId === removal?.id && !!removal
+  const confirmation =
+    awaitingReply && (!request?.worktreeRemovalId || (worktreeRequest && !removal.outcome))
+      ? request
+      : null
+  const activeRemoval = confirmation && !worktreeRequest ? undefined : removal
+  const outcome = activeRemoval?.outcome
+  const busy = !!activeRemoval && !confirmation && !outcome
+  const open = !exiting && (!!confirmation || !!activeRemoval)
+  const displayRequest =
+    confirmation ?? (!activeRemoval && !request?.worktreeRemovalId ? request : null)
+  const actionName = activeRemoval?.mode === 'unlink' ? '移除工作区' : '删除工作树'
+  const title = outcome
+    ? outcome.kind === 'warning' || outcome.directoryRemoved
+      ? '工作树目录已删除'
+      : `无法${actionName}`
+    : displayRequest?.title || actionName
+  const description =
+    outcome?.message ??
+    displayRequest?.description ??
+    (worktreeRequest && replyChoice !== undefined
+      ? replyChoice
+        ? `正在${actionName}…`
+        : '正在取消…'
+      : '正在检查工作树…')
+  const detail =
+    displayRequest?.detail || (activeRemoval?.path ? { path: activeRemoval.path } : undefined)
+  const notices = displayRequest?.notices
+  const focusDismiss = open && !!activeRemoval && !busy && !responding
+  const detailId = detail?.label || detail?.path ? `${descriptionId}-detail` : ''
+  const noticesId = notices?.length ? `${descriptionId}-notices` : ''
 
   useEffect(
     () =>
@@ -40,20 +73,25 @@ export function ConfirmationDialog() {
   useEffect(
     () =>
       window.desktop.onExitProgress((progress) => {
+        setExiting(!!progress)
         if (progress) setDialog((current) => ({ ...current, open: false }))
       }),
     [],
   )
 
+  useEffect(() => {
+    if (focusDismiss) cancelButton.current?.focus()
+  }, [focusDismiss, outcome])
+
   async function respond(confirmed: boolean) {
-    if (!open || !request || responsePending.current) return
+    if (!open || !confirmation || responsePending.current) return
     responsePending.current = true
     setResponding(true)
     setError(undefined)
     try {
-      unwrap(await window.desktop.respondToConfirmation(request.id, confirmed))
+      unwrap(await window.desktop.respondToConfirmation(confirmation.id, confirmed))
       setDialog((current) =>
-        current.request?.id === request.id ? { ...current, open: false } : current,
+        current.request?.id === confirmation.id ? { ...current, open: false, confirmed } : current,
       )
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -67,10 +105,14 @@ export function ConfirmationDialog() {
     <AlertDialog
       open={open}
       onOpenChange={(nextOpen, details) => {
-        if (!nextOpen) {
-          details.cancel()
-          void respond(false)
+        if (nextOpen) return
+        if (outcome && !responding) {
+          setDialog({ request: null, open: false })
+          useWorkspace.setState({ worktreeRemoval: undefined })
+          return
         }
+        details.cancel()
+        void respond(false)
       }}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen)
@@ -79,41 +121,45 @@ export function ConfirmationDialog() {
     >
       <AlertDialogContent
         className="app-confirmation-dialog max-h-[85vh] overflow-y-auto"
-        initialFocus={cancelButton}
+        initialFocus={busy ? undefined : cancelButton}
         aria-describedby={[descriptionId, detailId, noticesId].filter(Boolean).join(' ')}
       >
         <AlertDialogHeader className="app-confirmation-header">
-          <AlertDialogTitle className="app-confirmation-title">{request?.title}</AlertDialogTitle>
+          <AlertDialogTitle className="app-confirmation-title">{title}</AlertDialogTitle>
           <AlertDialogDescription
             id={descriptionId}
-            className="app-confirmation-description max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words"
+            role={outcome?.kind === 'error' ? 'alert' : busy || outcome ? 'status' : undefined}
+            className={cn(
+              'app-confirmation-description max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words',
+              outcome?.kind === 'error' && 'text-destructive',
+            )}
           >
-            {request?.description}
+            {description}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {detailId && request?.detail && (
+        {detailId && detail && (
           <div id={detailId} className="app-confirmation-detail flex min-w-0 flex-col gap-1">
-            {request.detail.label && (
+            {detail.label && (
               <div className="app-confirmation-detail-label flex min-w-0 items-center gap-1.5">
                 <GitBranch
                   className="app-confirmation-detail-icon size-3.5 shrink-0 text-muted-foreground"
                   aria-hidden="true"
                 />
                 <span className="app-confirmation-detail-name min-w-0 font-mono text-xs font-medium wrap-anywhere text-foreground">
-                  {request.detail.label}
+                  {detail.label}
                 </span>
               </div>
             )}
-            {request.detail.path && (
+            {detail.path && (
               <span className="app-confirmation-detail-path min-w-0 font-mono text-[0.6875rem] wrap-anywhere text-muted-foreground">
-                {abbreviateHomePath(request.detail.path)}
+                {abbreviateHomePath(detail.path)}
               </span>
             )}
           </div>
         )}
-        {noticesId && request?.notices && (
+        {noticesId && notices && (
           <div id={noticesId} className="app-confirmation-notices flex flex-wrap gap-1.5">
-            {request.notices.map((notice) => {
+            {notices.map((notice) => {
               const tone = notice.tone ?? 'warning'
               return (
                 <Badge
@@ -129,7 +175,7 @@ export function ConfirmationDialog() {
             })}
           </div>
         )}
-        {error && (
+        {error && confirmation && (
           <p role="alert" className="app-confirmation-error text-xs text-destructive">
             {error}
           </p>
@@ -138,18 +184,18 @@ export function ConfirmationDialog() {
           <AlertDialogCancel
             ref={cancelButton}
             className="app-confirmation-cancel"
-            disabled={responding}
+            disabled={responding || busy}
           >
-            {request?.confirmLabel ? '取消' : '知道了'}
+            {busy || displayRequest?.confirmLabel ? '取消' : '知道了'}
           </AlertDialogCancel>
-          {request?.confirmLabel && (
+          {confirmation?.confirmLabel && (
             <AlertDialogAction
-              variant={request.confirmVariant ?? 'destructive'}
+              variant={confirmation.confirmVariant ?? 'destructive'}
               className="app-confirmation-confirm"
               disabled={responding}
               onClick={() => void respond(true)}
             >
-              {request.confirmLabel}
+              {confirmation.confirmLabel}
             </AlertDialogAction>
           )}
         </AlertDialogFooter>

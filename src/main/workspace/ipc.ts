@@ -261,6 +261,7 @@ export function registerWorkspaceIPC(deps: {
                 : '移除工作树目录及关联工作区，保留本地分支。'
               : '移除工作树目录及关联工作区。'
             return renderer.confirm({
+              worktreeRemovalId: id,
               title: '删除工作树？',
               description,
               confirmLabel: '删除',
@@ -286,6 +287,7 @@ export function registerWorkspaceIPC(deps: {
           ...terminals,
           confirm: () =>
             renderer.confirm({
+              worktreeRemovalId: id,
               title: '移除工作区',
               description:
                 '将结束关联终端并从 Cota 移除工作区，不删除本地文件、Git 工作树登记或分支。',

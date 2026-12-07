@@ -126,8 +126,10 @@ export function FileExplorer({
         if (!outcome || action !== 'trash') return
         refresh([fileParent(path)])
         const { refreshWorktrees } = useWorkspace.getState()
-        for (const projectPath of outcome.worktreeProjects)
-          void refreshWorktrees(projectPath).catch(console.error)
+        return Promise.all(outcome.worktreeProjects.map(refreshWorktrees)).catch((cause) => {
+          console.error(cause)
+          setActionError('已移入废纸篓，但无法刷新 Worktree 状态。')
+        })
       })
       .catch((cause) => setActionError(cause instanceof Error ? cause.message : String(cause)))
   }

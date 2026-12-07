@@ -264,12 +264,11 @@ export function WorktreeDialog({ projectPath, close }: { projectPath: string; cl
     setRechecking(true)
     setScanMessage(undefined)
     try {
-      const result = await useWorkspace.getState().refreshWorktrees(projectPath)
-      if (!result) {
+      const scan = await useWorkspace.getState().refreshWorktrees(projectPath)
+      if (!scan) {
         setScanMessage('未取得本次重检结果，请重试。')
         return
       }
-      const scan = unwrap(result)
       if (scan.repository.status !== 'ready') throw new Error(scan.repository.error)
       if (scan.error) throw new Error(scan.error)
       const path = criticalError.details?.path

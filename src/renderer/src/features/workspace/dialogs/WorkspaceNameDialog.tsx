@@ -47,7 +47,6 @@ export function WorkspaceNameDialog({
       worktreeScans: currentState.worktreeScans,
       creatingWorktree: currentState.creatingWorktree,
       removeWorktree: currentState.removeWorktree,
-      worktreeError: currentState.worktreeError,
     })),
   )
   const [savingWorkspace, setSavingWorkspace] = useState(false)
@@ -104,12 +103,15 @@ export function WorkspaceNameDialog({
     // oxlint-disable-next-line react/set-state-in-effect
     setCheckingWorktree(true)
     setWorkspaceSaveError(undefined)
-    useWorkspace.setState({ worktreeError: undefined })
     void useWorkspace
       .getState()
       .refreshWorktrees(editingRecord.projectPath)
+      .then((scan) => {
+        if (!disposed && !scan)
+          setWorkspaceSaveError('未取得本次检查结果，请重新打开「编辑工作区」重试。')
+      })
       .catch((error) => {
-        if (!disposed) setWorkspaceSaveError(error.message)
+        if (!disposed) setWorkspaceSaveError(error instanceof Error ? error.message : String(error))
       })
       .finally(() => {
         if (!disposed) setCheckingWorktree(false)
@@ -220,15 +222,7 @@ export function WorkspaceNameDialog({
                     setSavingWorkspace(true)
                     setWorkspaceSaveError(undefined)
                     try {
-                      await state.removeWorktree(editingRecord.id, false, true)
-                      if (
-                        !useWorkspace
-                          .getState()
-                          .worktreeRecords.some((entry) => entry.id === editingRecord.id)
-                      )
-                        onClose()
-                    } catch (error) {
-                      setWorkspaceSaveError((error as Error).message)
+                      if (await state.removeWorktree(editingRecord.id, 'unlink')) onClose()
                     } finally {
                       workspaceSavePending.current = false
                       setSavingWorkspace(false)
@@ -237,11 +231,6 @@ export function WorkspaceNameDialog({
                 >
                   移除工作区
                 </Button>
-              )}
-              {state.worktreeError && (
-                <p className="workspace-worktree-error text-destructive break-words" role="alert">
-                  {state.worktreeError}
-                </p>
               )}
             </section>
           )}

@@ -1,3 +1,4 @@
+import { toast } from 'sonner'
 import { useSourceControl } from '../source-control-store'
 import {
   mapTerminalPane,
@@ -10,7 +11,7 @@ import { AGENT_PROVIDERS, MAX_TERMINALS, unwrap } from '../../../../shared/contr
 import type { AgentUpdate } from '../../../../shared/contracts'
 import type { StateCreator } from 'zustand'
 import type { TerminalTab, WorkspaceState } from './types'
-import { currentWorkspace, terminalTabId } from './selectors'
+import { currentWorkspace, terminalTabId, workspaceWorktree } from './selectors'
 import { activeWorkspaceTab, adjacentWorkspaceTab } from './tab-actions'
 
 export const createTerminalActions: StateCreator<
@@ -48,26 +49,36 @@ export const createTerminalActions: StateCreator<
     },
 
     newTerminal(provider, targetId, command) {
-      const { tabs, removingWorkspace } = get()
+      const current = get()
+      const { tabs, removingWorkspace } = current
       if (removingWorkspace || (provider && (!Object.hasOwn(AGENT_PROVIDERS, provider) || command)))
         return
+      const activeWorkspace = currentWorkspace(current)
       const workspace = targetId
-        ? get().workspaces.find((entry) => entry.id === targetId)
-        : currentWorkspace(get())
-      if (!workspace || get().creatingWorktree) return
+        ? current.workspaces.find((entry) => entry.id === targetId)
+        : activeWorkspace
+      if (!workspace || current.creatingWorktree) return
       const selectedProject = workspace.projectPath
       const workspaceId = workspace.id
-      const worktree =
-        workspace.kind === 'git-worktree'
-          ? get().worktreeScans[selectedProject]?.entries.find(
-              (entry) => entry.record.id === workspace.worktreeId,
-            )
-          : undefined
+      const worktree = workspaceWorktree(current, workspace)
       if (workspace.kind === 'git-worktree' && worktree?.status !== 'ready') {
-        set({
-          worktreeError:
-            'Worktree 不可用，请在终端中修复后重新打开“编辑工作区”以刷新检查；不会回退到项目目录。',
-        })
+        if (command)
+          throw new Error(
+            worktree?.error
+              ? `Worktree 不可用：${worktree.error}`
+              : 'Worktree 不可用，无法运行快捷命令。',
+          )
+        const activeTab = activeWorkspaceTab(current, workspaceId)
+        const showingTerminalEmpty =
+          activeWorkspace?.id === workspaceId &&
+          !tabs.some((tab) => tab.workspaceId === workspaceId) &&
+          (!activeTab || activeTab.startsWith('terminal:'))
+        if (showingTerminalEmpty) set({ terminalWorktreeErrorId: workspaceId })
+        else
+          toast.error('Worktree 不可用，无法新建终端。', {
+            id: `worktree-terminal-unavailable:${workspaceId}`,
+            description: worktree?.error ?? '暂时无法确认 Worktree 状态。',
+          })
         return
       }
       if (tabs.length >= MAX_TERMINALS) {
@@ -101,6 +112,9 @@ export const createTerminalActions: StateCreator<
             status: 'starting',
           },
         ],
+        ...(state.terminalWorktreeErrorId === workspaceId && {
+          terminalWorktreeErrorId: undefined,
+        }),
         selectedProject,
         selectedWorkspaces: { ...state.selectedWorkspaces, [selectedProject]: workspaceId },
         activeTabs: { ...state.activeTabs, [workspaceId]: id },

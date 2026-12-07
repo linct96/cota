@@ -92,7 +92,9 @@ describe('Workspace quick commands', () => {
   it('rejects commands for an unavailable worktree', async () => {
     const { value, scan } = await quickCommandWorkspace()
     scan.entries[0].status = 'missing'
-    expect(() => store().runQuickCommand('dev', value.workspace.id)).toThrow('不可用')
+    scan.entries[0].error = 'Git 已不再登记此目录。'
+    expect(() => store().runQuickCommand('dev', value.workspace.id)).toThrow(scan.entries[0].error)
+    expect(store().terminalWorktreeErrorId).toBeUndefined()
     expect(store().tabs).toHaveLength(0)
   })
 

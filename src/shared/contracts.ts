@@ -479,6 +479,7 @@ export interface ConfirmationNotice {
 
 export interface ConfirmationRequest {
   id: string
+  worktreeRemovalId?: string
   title: string
   description: string
   confirmLabel?: string
