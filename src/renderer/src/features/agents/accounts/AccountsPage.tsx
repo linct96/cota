@@ -66,16 +66,18 @@ function useNowMinute(): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const sync = () => setNow(Date.now())
-    let timer = document.visibilityState === 'hidden' ? undefined : window.setInterval(sync, 60_000)
-    const onVisibilityChange = () => {
+    let timer: number | undefined
+    const updateTimer = () => {
       window.clearInterval(timer)
-      if (document.visibilityState === 'hidden') {
-        timer = undefined
-        return
-      }
-      sync()
+      timer = undefined
+      if (document.hidden) return
       timer = window.setInterval(sync, 60_000)
     }
+    const onVisibilityChange = () => {
+      if (!document.hidden) sync()
+      updateTimer()
+    }
+    updateTimer()
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
       window.clearInterval(timer)
