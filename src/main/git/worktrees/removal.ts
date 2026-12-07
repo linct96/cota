@@ -134,10 +134,13 @@ export class WorktreeRemoval {
           options.deleteBranch && check.currentBranch
             ? await this.access.git.inspectBranchDeletion(record.projectPath, check.currentBranch)
             : undefined
-        const force =
-          check.blockers.some((entry) => discardable.has(entry)) || branch?.merged === false
+        const forceWorktree = check.blockers.some((entry) => discardable.has(entry))
+        const forceBranch = branch?.merged === false
+        const confirmCheck: WorktreeRemovalCheck = branch
+          ? { ...check, branchMerged: branch.merged }
+          : check
         stage = 'confirmation'
-        if (!(await options.confirm(check, force)))
+        if (!(await options.confirm(confirmCheck, forceWorktree || forceBranch)))
           return { removed: false, cancelled: true, operationId }
         stage = 'stop-sessions'
         for (const session of this.relatedSessions(record, await options.sessions())) {
@@ -156,9 +159,11 @@ export class WorktreeRemoval {
             ? await this.access.git.inspectBranchDeletion(record.projectPath, final.currentBranch)
             : undefined
         if (
-          final.blockers.some((entry) => !(force && discardable.has(entry))) ||
+          final.blockers.some(
+            (entry) => !discardable.has(entry) || !check.blockers.includes(entry),
+          ) ||
           final.currentBranch !== check.currentBranch ||
-          (branch && (finalBranch?.head !== branch.head || (!force && !finalBranch.merged)))
+          (branch && (finalBranch?.head !== branch.head || (!forceBranch && !finalBranch.merged)))
         )
           throw new WorktreeError(
             'REMOVAL_BLOCKED',
@@ -167,7 +172,7 @@ export class WorktreeRemoval {
         stage = 'git-remove'
         let removalError: unknown
         try {
-          await this.access.git.removeWorktree(record.projectPath, record.path, force)
+          await this.access.git.removeWorktree(record.projectPath, record.path, forceWorktree)
         } catch (error) {
           removalError = error
         }
@@ -208,7 +213,7 @@ export class WorktreeRemoval {
             await this.access.git.deleteBranch(
               record.projectPath,
               check.currentBranch,
-              force,
+              forceBranch,
               branch.head,
             )
           } catch {

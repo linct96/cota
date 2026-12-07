@@ -163,12 +163,13 @@ test('工作树创建、切换和删除均作用于隔离 Home', async ({ deskto
   )
   await expect(page.locator('.terminal-view:visible .xterm-rows')).toContainText('COTA_WORKTREE')
   await expect.poll(() => text(join(desktop.home, 'worktree-cwd'))).toBe(`${record.path}\n`)
+  await writeFile(join(desktop.repo, '.git', 'info', 'exclude'), 'ignored.txt\n')
+  await writeFile(join(record.path, 'ignored.txt'), 'local settings\n')
   await workspace.click({ button: 'right' })
   await page.getByRole('menuitem', { name: '删除工作树', exact: true }).click()
-  await page
-    .getByRole('alertdialog', { name: '删除工作树', exact: true })
-    .getByRole('button', { name: '删除', exact: true })
-    .click()
+  const confirmation = page.getByRole('alertdialog', { name: '删除工作树？', exact: true })
+  await expect(confirmation).toHaveAccessibleDescription(/将删除 Git 忽略的文件/)
+  await confirmation.getByRole('button', { name: '删除', exact: true }).click()
   await expect(workspace).toHaveCount(0)
   await expect.poll(() => desktop.git('worktree', 'list', '--porcelain')).not.toContain(record.path)
   expect(

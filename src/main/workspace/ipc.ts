@@ -1,6 +1,11 @@
 import { dialog, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
-import type { WorkspaceLayout, WorkspaceTarget, WorktreeScan } from '../../shared/contracts'
+import type {
+  ConfirmationNotice,
+  WorkspaceLayout,
+  WorkspaceTarget,
+  WorktreeScan,
+} from '../../shared/contracts'
 import { PRESET_OPENERS } from '../../shared/open-with'
 import type { IpcHandler } from '../app/ipc'
 import type { ConfigStore } from '../settings/config-store'
@@ -235,21 +240,36 @@ export function registerWorkspaceIPC(deps: {
           deleteBranch,
           ...terminals,
           confirm: (check, force) => {
-            let branchDescription = ''
-            if (check.currentBranch)
-              branchDescription = deleteBranch
-                ? `同时删除本地分支 ${check.currentBranch}。`
-                : '本地分支保留。'
-            const forceBranchDescription =
-              deleteBranch && check.currentBranch
-                ? `同时强制删除本地分支 ${check.currentBranch}，未合并提交可能丢失。`
-                : ''
+            const hasDirty = check.blockers.includes('DIRTY')
+            const hasUntracked = check.blockers.includes('UNTRACKED_FILES')
+            const hasIgnored = check.blockers.includes('IGNORED_CONTENT')
+            const hasUnmerged =
+              deleteBranch && Boolean(check.currentBranch) && check.branchMerged === false
+            const liveTerminals = check.liveTerminalIds.length
+            const notices: ConfirmationNotice[] = []
+            if (hasDirty && hasUntracked)
+              notices.push({ text: '有未提交修改和未跟踪文件', tone: 'warning' })
+            else if (hasDirty) notices.push({ text: '有未提交修改', tone: 'warning' })
+            else if (hasUntracked) notices.push({ text: '有未跟踪文件', tone: 'warning' })
+            if (hasIgnored) notices.push({ text: '将删除 Git 忽略的文件', tone: 'warning' })
+            if (hasUnmerged) notices.push({ text: '分支尚有未合并提交', tone: 'warning' })
+            if (liveTerminals > 0)
+              notices.push({ text: `将关闭 ${liveTerminals} 个运行中终端`, tone: 'neutral' })
+            const description = check.currentBranch
+              ? deleteBranch
+                ? '移除工作树目录、关联工作区及本地分支。'
+                : '移除工作树目录及关联工作区，保留本地分支。'
+              : '移除工作树目录及关联工作区。'
             return renderer.confirm({
-              title: force ? '强制删除工作树' : '删除工作树',
-              description: force
-                ? `将永久删除 ${check.worktreePath} 及关联工作区，丢弃未提交、未跟踪和忽略的文件，并结束关联终端。${forceBranchDescription}此操作可能无法恢复。`
-                : `将删除 ${check.worktreePath} 及关联工作区，并结束关联终端。${branchDescription}`,
-              confirmLabel: force ? '强制删除' : '删除',
+              title: '删除工作树？',
+              description,
+              confirmLabel: '删除',
+              confirmVariant: force ? 'destructive' : 'default',
+              detail: {
+                label: check.currentBranch || undefined,
+                path: check.worktreePath,
+              },
+              notices: notices.length ? notices : undefined,
             })
           },
         }),

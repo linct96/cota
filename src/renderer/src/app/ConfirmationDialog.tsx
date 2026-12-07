@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { GitBranch } from 'lucide-react'
 import { unwrap } from '../../../shared/contracts'
 import type { ConfirmationRequest } from '../../../shared/contracts'
 import {
@@ -11,6 +12,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
+import { abbreviateHomePath } from '@/lib/utils'
 
 export function ConfirmationDialog() {
   const [{ request, open }, setDialog] = useState<{
@@ -21,6 +24,9 @@ export function ConfirmationDialog() {
   const [responding, setResponding] = useState(false)
   const responsePending = useRef(false)
   const cancelButton = useRef<HTMLButtonElement | null>(null)
+  const descriptionId = useId()
+  const detailId = request?.detail?.label || request?.detail?.path ? `${descriptionId}-detail` : ''
+  const noticesId = request?.notices?.length ? `${descriptionId}-notices` : ''
 
   useEffect(
     () =>
@@ -71,13 +77,58 @@ export function ConfirmationDialog() {
           setDialog((current) => (current.open ? current : { request: null, open: false }))
       }}
     >
-      <AlertDialogContent className="app-confirmation-dialog" initialFocus={cancelButton}>
+      <AlertDialogContent
+        className="app-confirmation-dialog max-h-[85vh] overflow-y-auto"
+        initialFocus={cancelButton}
+        aria-describedby={[descriptionId, detailId, noticesId].filter(Boolean).join(' ')}
+      >
         <AlertDialogHeader className="app-confirmation-header">
           <AlertDialogTitle className="app-confirmation-title">{request?.title}</AlertDialogTitle>
-          <AlertDialogDescription className="app-confirmation-description max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words">
+          <AlertDialogDescription
+            id={descriptionId}
+            className="app-confirmation-description max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words"
+          >
             {request?.description}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {detailId && request?.detail && (
+          <div id={detailId} className="app-confirmation-detail flex min-w-0 flex-col gap-1">
+            {request.detail.label && (
+              <div className="app-confirmation-detail-label flex min-w-0 items-center gap-1.5">
+                <GitBranch
+                  className="app-confirmation-detail-icon size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span className="app-confirmation-detail-name min-w-0 font-mono text-xs font-medium wrap-anywhere text-foreground">
+                  {request.detail.label}
+                </span>
+              </div>
+            )}
+            {request.detail.path && (
+              <span className="app-confirmation-detail-path min-w-0 font-mono text-[0.6875rem] wrap-anywhere text-muted-foreground">
+                {abbreviateHomePath(request.detail.path)}
+              </span>
+            )}
+          </div>
+        )}
+        {noticesId && request?.notices && (
+          <div id={noticesId} className="app-confirmation-notices flex flex-wrap gap-1.5">
+            {request.notices.map((notice) => {
+              const tone = notice.tone ?? 'warning'
+              return (
+                <Badge
+                  key={notice.text}
+                  variant={tone === 'warning' ? 'warning' : 'secondary'}
+                  data-tone={tone}
+                  className="app-confirmation-notice"
+                >
+                  <span className="app-confirmation-notice-dot" aria-hidden="true" />
+                  <span className="app-confirmation-notice-label">{notice.text}</span>
+                </Badge>
+              )
+            })}
+          </div>
+        )}
         {error && (
           <p role="alert" className="app-confirmation-error text-xs text-destructive">
             {error}
@@ -93,7 +144,7 @@ export function ConfirmationDialog() {
           </AlertDialogCancel>
           {request?.confirmLabel && (
             <AlertDialogAction
-              variant="destructive"
+              variant={request.confirmVariant ?? 'destructive'}
               className="app-confirmation-confirm"
               disabled={responding}
               onClick={() => void respond(true)}

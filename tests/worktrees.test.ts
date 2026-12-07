@@ -246,7 +246,7 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
         branchRetained: false,
       })
       expect(deleteOptions.confirm).toHaveBeenCalledWith(
-        expect.objectContaining({ currentBranch: 'merged' }),
+        expect.objectContaining({ currentBranch: 'merged', branchMerged: true }),
         false,
       )
       expect(await git(repo, 'branch', '--list', 'merged')).toBe('')
@@ -392,6 +392,17 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
         code: 'REMOVAL_BLOCKED',
       })
       await rm(join(record.path, 'after-confirm'))
+      await writeFile(join(record.path, 'example.txt'), 'modified before confirmation')
+      options.confirm.mockImplementationOnce(async () => {
+        await writeFile(join(record.path, 'after-confirm'), 'keep')
+        return true
+      })
+      await expect(manager.removeWorktree(record.id, options)).rejects.toMatchObject({
+        code: 'REMOVAL_BLOCKED',
+      })
+      expect(await readFile(join(record.path, 'after-confirm'), 'utf8')).toBe('keep')
+      await rm(join(record.path, 'after-confirm'))
+      await git(record.path, 'restore', 'example.txt')
       let release!: (answer: boolean) => void
       let entered!: () => void
       const ready = new Promise<void>((resolve) => {
@@ -434,13 +445,22 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       await git(repo, 'branch', 'saved-upstream', 'unmerged')
       await git(repo, 'branch', '--set-upstream-to=saved-upstream', 'unmerged')
       expect(await service.inspectBranchDeletion(repo, 'unmerged')).toMatchObject({ merged: true })
-      await git(repo, 'branch', '-D', 'saved-upstream')
-      expect(await service.inspectBranchDeletion(repo, 'unmerged')).toMatchObject({ merged: false })
       const options = { ...removalOptions(), deleteBranch: true }
+      await writeFile(join(record.path, 'unsaved.txt'), 'local file')
+      options.confirm.mockImplementationOnce(async () => {
+        await git(repo, 'branch', '-D', 'saved-upstream')
+        return true
+      })
+      await expect(manager.removeWorktree(record.id, options)).rejects.toMatchObject({
+        code: 'REMOVAL_BLOCKED',
+      })
+      expect(await readFile(join(record.path, 'unsaved.txt'), 'utf8')).toBe('local file')
+      expect(await service.inspectBranchDeletion(repo, 'unmerged')).toMatchObject({ merged: false })
+      await rm(join(record.path, 'unsaved.txt'))
       options.confirm.mockResolvedValueOnce(false)
       expect(await manager.removeWorktree(record.id, options)).toMatchObject({ cancelled: true })
       expect(options.confirm).toHaveBeenLastCalledWith(
-        expect.objectContaining({ currentBranch: 'unmerged' }),
+        expect.objectContaining({ currentBranch: 'unmerged', branchMerged: false }),
         true,
       )
       expect(await git(repo, 'branch', '--list', 'unmerged')).toContain('unmerged')

@@ -977,6 +977,44 @@ body:has(
 [data-slot='tooltip-content'] {
   -webkit-app-region: no-drag;
 }
+.app-confirmation-detail {
+  padding: 0.5625rem 0.6875rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklab, var(--muted) 72%, var(--popover));
+}
+.app-confirmation-detail-name,
+.app-confirmation-detail-path {
+  unicode-bidi: plaintext;
+}
+.app-confirmation-notice {
+  height: auto;
+  gap: 0.3125rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+.app-confirmation-notice[data-tone='warning'] {
+  border-color: color-mix(in oklab, var(--warning) 26%, transparent);
+  background-color: color-mix(in oklab, var(--warning) 10%, transparent);
+}
+.dark .app-confirmation-notice[data-tone='warning'] {
+  border-color: color-mix(in oklab, var(--warning) 30%, transparent);
+  background-color: color-mix(in oklab, var(--warning) 13%, transparent);
+}
+.app-confirmation-notice[data-tone='neutral'] {
+  border-color: var(--border);
+  background-color: color-mix(in oklab, var(--muted) 90%, transparent);
+  color: var(--app-muted-foreground);
+}
+.app-confirmation-notice-dot {
+  width: 0.3125rem;
+  height: 0.3125rem;
+  border-radius: 9999px;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
 .app-exit-overlay[data-slot='dialog-content'] {
   inset: 0;
   width: 100%;

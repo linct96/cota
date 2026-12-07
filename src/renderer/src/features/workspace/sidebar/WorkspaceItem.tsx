@@ -233,13 +233,11 @@ export const WorkspaceItem = memo(function WorkspaceItem({
           <ContextMenuItem
             variant="destructive"
             title={
-              worktreeMissing
+              worktreeMissing || workspace.kind === 'git-worktree'
                 ? undefined
-                : workspace.kind === 'git-worktree'
-                  ? '检查并确认后删除工作树及本地分支；存在未提交内容或未合并分支时需确认强制删除'
-                  : state.canRemove
-                    ? '仅删除此工作区并结束其终端，不影响其他工作区或本地文件'
-                    : '每个项目至少保留一个基础工作区'
+                : state.canRemove
+                  ? '仅删除此工作区并结束其终端，不影响其他工作区或本地文件'
+                  : '每个项目至少保留一个基础工作区'
             }
             disabled={!state.canRemove || !!state.removingWorkspace || state.creatingWorktree}
             className="workspace-delete-item"

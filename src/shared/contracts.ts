@@ -293,6 +293,7 @@ export interface WorktreeRemovalCheck {
   worktreeId: string
   worktreePath: string
   currentBranch: string | null
+  branchMerged?: boolean
   blockers: RemovalBlocker[]
   liveTerminalIds: string[]
 }
@@ -466,11 +467,24 @@ export interface AppExitProgress {
   keepSessions: boolean
 }
 
+export interface ConfirmationDetail {
+  label?: string
+  path?: string
+}
+
+export interface ConfirmationNotice {
+  text: string
+  tone?: 'warning' | 'neutral'
+}
+
 export interface ConfirmationRequest {
   id: string
   title: string
   description: string
   confirmLabel?: string
+  confirmVariant?: 'default' | 'destructive'
+  detail?: ConfirmationDetail
+  notices?: ConfirmationNotice[]
 }
 
 export type GitWatchEvent = 'ready' | 'change' | 'unavailable'
