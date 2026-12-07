@@ -83,8 +83,8 @@ function child() {
     listeners,
   }
 }
-const { shellPath, scrollback, quickCommands } = structuredClone(DEFAULT_CONFIG.preferences)
-const settings = { shellPath, scrollback, quickCommands }
+const { shellPath, scrollback } = DEFAULT_CONFIG.preferences
+const settings = { shellPath, scrollback }
 const agentLaunch = () => ({
   kind: 'agent' as const,
   provider: 'codex' as const,

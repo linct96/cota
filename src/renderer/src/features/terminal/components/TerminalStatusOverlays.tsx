@@ -228,14 +228,12 @@ export function TerminalStartupError({
 
 export function TerminalExitedFooter({
   exitCode,
-  reopenLabel,
   canReopen,
   canClose,
   onReopen,
   onClose,
 }: {
   exitCode?: number
-  reopenLabel: string
   canReopen: boolean
   canClose: boolean
   onReopen: () => void
@@ -256,7 +254,7 @@ export function TerminalExitedFooter({
       <div className="terminal-exited-actions flex shrink-0 items-center gap-1.5">
         {canReopen && (
           <Button className="terminal-exited-reopen" variant="outline" size="xs" onClick={onReopen}>
-            {reopenLabel}
+            新建终端
           </Button>
         )}
         {canClose && (

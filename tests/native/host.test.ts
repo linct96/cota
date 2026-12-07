@@ -206,7 +206,6 @@ child.once('spawn', () => { console.log(child.pid); child.unref() })
   const preferences = {
     shellPath: isWindows ? null : '/bin/bash',
     scrollback: 1000,
-    quickCommands: [],
   }
   await first.client.request('create', [options, preferences])
   const original = await first.client.request('attach', [
@@ -432,7 +431,6 @@ it.runIf(packaged).for(isWindows ? [false] : [false, true])(
     const settings = {
       shellPath: isWindows ? null : '/bin/bash',
       scrollback: 1000,
-      quickCommands: [],
     }
     await first.request('create', [options, settings])
     await first.request('write', [

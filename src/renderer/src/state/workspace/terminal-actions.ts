@@ -40,18 +40,6 @@ export const createTerminalActions: StateCreator<
         (command.scope.type === 'project' && command.scope.projectPath !== workspace.projectPath)
       )
         throw new Error('快捷命令不存在或不属于当前项目。')
-      if (command.mode === 'service') {
-        const existing = get().tabs.find(
-          (tab) =>
-            tab.workspaceId === workspaceId &&
-            tab.service?.commandId === id &&
-            (tab.status === 'starting' || tab.status === 'running'),
-        )
-        if (existing) {
-          get().selectTab(existing.id)
-          return
-        }
-      }
       if (get().tabs.length >= MAX_TERMINALS)
         throw new Error(`最多保留 ${MAX_TERMINALS} 个终端，请先关闭一个标签。`)
       if (!get().newTerminal(undefined, workspaceId, command))
@@ -106,9 +94,6 @@ export const createTerminalActions: StateCreator<
               command?.name ||
               (provider ? `${AGENT_PROVIDERS[provider].name} · ${number}` : `Terminal ${number}`),
             ...(command ? { startupCommand: command.command } : {}),
-            ...(command?.mode === 'service'
-              ? { service: { commandId: command.id, name: command.name } }
-              : {}),
             cwd: worktree?.record.path || selectedProject,
             ...(provider
               ? { kind: 'agent' as const, provider, launchId: crypto.randomUUID() }

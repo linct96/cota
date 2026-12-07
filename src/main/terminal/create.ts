@@ -20,7 +20,6 @@ import type { AgentSessionManager } from '../agents/runtime/session-manager'
 import type { ResolvedTerminalCreate } from '../host/host-protocol'
 import { sameBinding, terminalBinding, validateTerminalBinding } from './terminal-binding'
 import { createTerminalKeyboardState } from '../../shared/terminal-keyboard-state'
-import { claimServicePort } from './service-port'
 import { readProcessSnapshot } from '../system/process-snapshot'
 import type { Session } from './session'
 import type { TerminalAgentIntegration } from './agent-integration'
@@ -52,18 +51,7 @@ export function createTerminal(
       ? undefined
       : hostAgentCliCacheSchema.parse(options.agentCliCache)
   const settings = hostTerminalPreferences(inputSettings)
-  const definition =
-    options.service === undefined
-      ? undefined
-      : settings.quickCommands.find(
-          (entry) =>
-            entry.id === options.service?.commandId &&
-            entry.mode === 'service' &&
-            (entry.scope.type === 'global' || entry.scope.projectPath === target.projectPath),
-        )
-  if (options.service !== undefined && (!definition || launch.kind !== 'shell'))
-    return Promise.reject(new Error('服务定义不存在或不属于当前项目。'))
-  const startup = definition?.command ?? startupCommand(options.startupCommand)
+  const startup = startupCommand(options.startupCommand)
   if (startup !== undefined && launch.kind === 'agent')
     return Promise.reject(new Error('快捷命令只能在新建 Shell 中执行。'))
   if (startup !== undefined && !runtime.agentSocketPath)
@@ -77,23 +65,11 @@ export function createTerminal(
       existing.launch.kind !== launch.kind ||
       existing.launch.provider !== launch.provider ||
       existing.launch.launchId !== launch.launchId ||
-      existing.service?.commandId !== definition?.id ||
       existing.closing
     )
       return Promise.reject(new Error('终端标识已被其他会话占用。'))
     return existing.creation || Promise.resolve()
   }
-  if (
-    definition &&
-    [...runtime.sessions.values()].some(
-      (session) =>
-        session.workspaceId === target.workspaceId &&
-        session.projectPath === target.projectPath &&
-        session.service?.commandId === definition.id &&
-        !session.exited,
-    )
-  )
-    return Promise.reject(new Error('该服务已在当前工作区运行，请查看日志或先停止。'))
   if (runtime.sessions.size >= MAX_TERMINALS)
     return Promise.reject(new Error(`最多保留 ${MAX_TERMINALS} 个终端，请先关闭一个标签。`))
   const screen = new Terminal({
@@ -110,7 +86,6 @@ export function createTerminal(
     ...size,
     id,
     launch,
-    ...(definition ? { service: { commandId: definition.id, name: definition.name } } : {}),
     ...(launch.kind === 'agent'
       ? {
           kind: 'agent' as const,
@@ -132,27 +107,8 @@ export function createTerminal(
   }
   runtime.sessions.set(id, session)
   const operation = (async () => {
-    let claimed: Awaited<ReturnType<typeof claimServicePort>> | undefined
     let fishStartup: ReturnType<typeof prepareFishStartupInput> | undefined
     try {
-      if (definition?.port !== undefined) {
-        if (
-          typeof definition.port === 'number' &&
-          [...runtime.sessions.values()].some(
-            (other) =>
-              other !== session && !other.exited && other.service?.port === definition.port,
-          )
-        )
-          throw new Error(`服务端口 ${definition.port} 已被 Cota 中的其他服务使用。`)
-        claimed = await claimServicePort(definition.port)
-        if (
-          [...runtime.sessions.values()].some(
-            (other) => other !== session && !other.exited && other.service?.port === claimed!.port,
-          )
-        )
-          throw new Error(`服务端口 ${claimed.port} 已被 Cota 中的其他服务使用。`)
-        session.service!.port = claimed.port
-      }
       const command =
         launch.kind === 'agent'
           ? await resolveAgent(launch.provider, settings, cliCache)
@@ -160,13 +116,6 @@ export function createTerminal(
               const executable = await resolveShell(settings)
               return { executable, args: shellArguments(executable), env: shellEnvironment() }
             })()
-      if (session.service) {
-        command.env.COTA_SERVICE = '1'
-        if (session.service.port !== undefined) {
-          command.env.PORT = String(session.service.port)
-          command.env.COTA_PORT = String(session.service.port)
-        }
-      }
       if (runtime.agentSocketPath) {
         const token = randomBytes(32).toString('hex')
         session.managed = { token, settings: { shellPath: settings.shellPath }, cliCache }
@@ -197,10 +146,6 @@ export function createTerminal(
       await validateTerminalBinding(target)
       if (runtime.isStopping()) throw new Error('应用正在退出。')
       if (launch.kind !== 'agent') session.shell = command.executable
-      if (claimed) {
-        await claimed.release()
-        claimed = undefined
-      }
       session.child = pty.spawn(command.executable, command.args, {
         ...size,
         cwd: target.cwd,
@@ -228,7 +173,7 @@ export function createTerminal(
         })
         flow(session)
       }
-      if (startup !== undefined && !definition && basename(command.executable) === 'fish') {
+      if (startup !== undefined && basename(command.executable) === 'fish') {
         fishStartup = prepareFishStartupInput({
           screen,
           child: session.child,
@@ -267,7 +212,6 @@ export function createTerminal(
         session.child.onExit(({ exitCode, signal }) => {
           fishStartup?.dispose()
           session.exitCode = exitCode
-          if (session.service && (session.stoppingService || session.exited)) return
           session.exited = true
           session.shellActivity = 'unknown'
           session.managed = undefined
@@ -287,7 +231,6 @@ export function createTerminal(
       )
     } catch (error) {
       fishStartup?.dispose()
-      if (claimed) await claimed.release().catch(() => {})
       if (session.agent) {
         runtime.agents.runtime(id, 'error')
         runtime.agents.remove(id)

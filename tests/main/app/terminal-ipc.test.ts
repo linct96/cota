@@ -28,7 +28,7 @@ describe('Terminal IPC trust boundaries', () => {
     const hostPreferences = {
       shellPath: mocks.config.preferences.shellPath,
       scrollback: mocks.config.preferences.scrollback,
-      quickCommands: mocks.config.preferences.quickCommands,
+      quickCommands: [],
     }
     const value = {
       id: randomUUID(),
@@ -40,6 +40,7 @@ describe('Terminal IPC trust boundaries', () => {
       workspaceKind: 'git-worktree',
       worktreeId: randomUUID(),
       repoCommonDir: '/forged/.git',
+      service: { commandId: 'dev' },
     }
     expect(await mocks.handlers.get('terminal:create')!(event, value)).toMatchObject({ ok: true })
     expect(mocks.create).toHaveBeenCalledWith(

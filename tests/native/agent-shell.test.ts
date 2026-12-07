@@ -112,7 +112,6 @@ it.runIf(isWindows)(
       ...inherited,
       PATH: [bin, dirname(process.execPath), inherited.PATH].join(delimiter),
       CODEX_HOME: join(root, '.codex'),
-      COTA_SERVICE: '1',
     }
     await writeFile(
       join(bin, 'codex.cmd'),
@@ -123,7 +122,7 @@ it.runIf(isWindows)(
       shell,
       env,
       join(root, 'runtime'),
-      "codex 'one argument'; codex --remote server; codex agents",
+      "codex 'one argument'; codex --remote server; codex agents; exit 0",
     )
     expect(args).toBeDefined()
     const run = promisify(

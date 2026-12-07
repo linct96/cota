@@ -12,7 +12,7 @@ import type { ResolvedTerminalAttach, ResolvedTerminalCreate } from '../host/hos
 import { sameBinding, terminalBinding } from './terminal-binding'
 import type { TerminalProcessRoot } from '../../shared/workspace-ports'
 import type { Session } from './session'
-import { detachView, flow, flush, watchRenderProgress } from './output'
+import { detachView, flow, watchRenderProgress } from './output'
 import { createTerminal } from './create'
 import { TerminalAgentIntegration } from './agent-integration'
 
@@ -90,7 +90,6 @@ export class TerminalManager {
         provider,
         agent,
         agentRevision,
-        service,
         shellActivity,
       }) => ({
         id,
@@ -108,7 +107,6 @@ export class TerminalManager {
         ...(kind === 'agent' ? { kind, provider } : {}),
         ...(agent ? { agent: { ...agent } } : {}),
         ...(agentRevision ? { agentRevision } : {}),
-        ...(service ? { service: { ...service } } : {}),
       }),
     )
   }
@@ -154,7 +152,6 @@ export class TerminalManager {
             exited: session.exited,
             exitCode: session.exitCode,
             shellActivity: session.shellActivity,
-            ...(session.service ? { service: { ...session.service } } : {}),
             ...(session.kind === 'agent' ? { kind: session.kind, provider: session.provider } : {}),
             ...(session.agent ? { agent: { ...session.agent } } : {}),
             ...(session.agentRevision ? { agentRevision: session.agentRevision } : {}),
@@ -185,7 +182,7 @@ export class TerminalManager {
     if (hasExited()) return false
     await session.creation
     if (hasExited()) return false
-    if (session.agent || session.service) return true
+    if (session.agent) return true
     if (!session.child || !session.shell) return true
     try {
       const busy = await hasRunningJob(session.child.pid, session.shell)
@@ -243,42 +240,10 @@ export class TerminalManager {
     flow(session)
   }
 
-  async stopService(id: string): Promise<void> {
-    const session = this.sessions.get(terminalId(id))
-    if (!session?.service) throw new Error('服务会话不存在。')
-    await session.creation
-    if (session.closing) throw new Error('服务正在关闭。')
-    if (session.stoppingService) return session.stoppingService
-    if (session.exited) return
-    session.stoppingService = Promise.resolve()
-      .then(async () => {
-        if (session.child) await stopProcessTree(session.child.pid)
-        session.exited = true
-        session.shellActivity = 'unknown'
-        session.managed = undefined
-        if (session.agent) this.agents.runtime(id, 'exited', session.exitCode)
-        session.screen.write('', () => {
-          flush(session, this.send)
-          if (session.attachmentId)
-            this.send({
-              type: 'exit',
-              id: session.id,
-              attachmentId: session.attachmentId,
-              exitCode: session.exitCode ?? 0,
-            })
-        })
-      })
-      .finally(() => {
-        session.stoppingService = undefined
-      })
-    await session.stoppingService
-  }
-
   async close(id: string): Promise<void> {
     const session = this.sessions.get(terminalId(id))
     if (!session) return
     if (session.creation) throw new Error('终端正在创建，请稍后再关闭。')
-    if (session.stoppingService) await session.stoppingService
     if (!session.closing) {
       session.managed = undefined
       if (session.agent && !session.exited) this.agents.runtime(id, 'stopping')

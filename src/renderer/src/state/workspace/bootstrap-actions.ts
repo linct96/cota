@@ -68,7 +68,6 @@ export const createBootstrapActions: StateCreator<
                 : undefined) ||
               `Terminal ${tabs.length + 1}`,
             kind: session.kind,
-            service: session.service,
             provider: session.provider,
             launchId: session.kind === 'agent' ? session.agent?.launchId : undefined,
             agent: session.agent,

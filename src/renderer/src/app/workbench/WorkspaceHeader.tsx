@@ -7,7 +7,6 @@ import { TerminalTab } from './TerminalTab'
 import { WorkspaceTab } from './WorkspaceTab'
 import { OpenWorkspaceButton } from '@/features/workspace/open-with/OpenWorkspaceButton'
 import { QuickCommandsButton } from '@/features/workspace/quick-commands/QuickCommandsButton'
-import { WorkspaceServicesButton } from '@/features/workspace/services/WorkspaceServicesButton'
 import { WorkspacePortsButton } from '@/features/workspace/services/WorkspacePortsButton'
 import { FileTypeIcon } from '@/features/files/components/FileTypeIcon'
 import { useSourceControl } from '@/state/source-control-store'
@@ -268,10 +267,6 @@ export function WorkspaceHeader({ view }: { view: WorkspaceView }) {
           aria-label="工作区工具"
         >
           <WorkspacePortsButton key={`ports-${activeWorkspace.id}`} workspace={activeWorkspace} />
-          <WorkspaceServicesButton
-            key={`services-${activeWorkspace.id}`}
-            workspaceId={activeWorkspace.id}
-          />
           <QuickCommandsButton key={`commands-${activeWorkspace.id}`} workspace={activeWorkspace} />
           <OpenWorkspaceButton key={activeWorkspace.id} workspace={activeWorkspace} />
         </div>

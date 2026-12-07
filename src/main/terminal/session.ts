@@ -33,7 +33,6 @@ export interface Session extends TerminalSession {
     }
   }
   creation?: Promise<void>
-  stoppingService?: Promise<void>
   screen: Terminal
   serializer: SerializeAddon
   keyboard: ReturnType<typeof createTerminalKeyboardState>

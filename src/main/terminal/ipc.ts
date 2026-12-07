@@ -1,4 +1,4 @@
-import { ipcMain, shell } from 'electron'
+import { ipcMain } from 'electron'
 import type { AttachTerminal, CreateTerminal } from '../../shared/contracts'
 import type { ConfigStore } from '../settings/config-store'
 import type { AgentCliManagement } from '../agents/cli/management'
@@ -59,12 +59,12 @@ export function registerTerminalIPC(deps: {
             ...launch,
             ...(agentCliCache ? { agentCliCache } : {}),
             ...(command === undefined ? {} : { startupCommand: command }),
-            ...(value.service === undefined ? {} : { service: value.service }),
           },
           {
             shellPath: snapshot.preferences.shellPath,
             scrollback: snapshot.preferences.scrollback,
-            quickCommands: snapshot.preferences.quickCommands,
+            // An older Host still requires this array while it retains terminal sessions.
+            quickCommands: [],
           },
         ])
       }
@@ -79,16 +79,6 @@ export function registerTerminalIPC(deps: {
         })
       })
     })
-  })
-  handle('service:stop', (id: string) => {
-    lifecycle.assertAvailable()
-    return manager.request('stopService', [terminalId(id)])
-  })
-  handle('service:open', async (id: string) => {
-    lifecycle.assertAvailable()
-    const session = (await manager.request('list', [])).find((entry) => entry.id === terminalId(id))
-    if (!session?.service?.port || session.exited) throw new Error('服务未运行或未配置端口。')
-    await shell.openExternal(`http://127.0.0.1:${session.service.port}`)
   })
   handle('terminal:host-state', () => manager.connectionState)
   handle('terminal:host-retry', () => manager.retryConnection())

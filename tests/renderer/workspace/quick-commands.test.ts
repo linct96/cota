@@ -116,33 +116,4 @@ describe('Workspace quick commands', () => {
     )
     expect(api.writeTerminal).not.toHaveBeenCalled()
   })
-
-  it('reuses a running service only in its workspace and starts a new one after exit', async () => {
-    const { value, local } = await quickCommandWorkspace()
-    useWorkspace.setState({
-      preferences: {
-        ...store().preferences,
-        quickCommands: store().preferences.quickCommands.map((entry) =>
-          entry.id === 'dev'
-            ? { ...entry, mode: 'service' as const, port: 'auto' as const }
-            : entry,
-        ),
-      },
-    })
-    store().runQuickCommand('dev', value.workspace.id)
-    const service = store().tabs[0]
-    expect(service.service).toEqual({ commandId: 'dev', name: '开发服务' })
-    store().runQuickCommand('dev', value.workspace.id)
-    expect(store().tabs).toHaveLength(1)
-    store().updateTab(service.id, { status: 'running' })
-    store().runQuickCommand('dev', local.id)
-    expect(store().tabs).toHaveLength(2)
-    store().runQuickCommand('dev', value.workspace.id)
-    expect(store().activeTabs[value.workspace.id]).toBe(service.id)
-    expect(store().tabs).toHaveLength(2)
-    store().updateTab(service.id, { status: 'exited' })
-    store().runQuickCommand('dev', value.workspace.id)
-    expect(store().tabs).toHaveLength(3)
-    expect(store().tabs.at(-1)!.id).not.toBe(service.id)
-  })
 })

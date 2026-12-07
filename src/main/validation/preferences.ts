@@ -56,7 +56,6 @@ export function hostTerminalPreferences(value: unknown): HostTerminalPreferences
   return {
     shellPath: terminalShellPath(settings.shellPath),
     scrollback: terminalScrollback(settings.scrollback),
-    quickCommands: savedQuickCommands(settings.quickCommands),
   }
 }
 

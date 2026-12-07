@@ -298,8 +298,6 @@ const api: DesktopAPI = {
   acknowledge: (id, attachmentId, length) =>
     ipcRenderer.send('terminal:ack', id, attachmentId, length),
   closeTerminal: (id) => ipcRenderer.invoke('terminal:close', id),
-  stopService: (id) => ipcRenderer.invoke('service:stop', id),
-  openService: (id) => ipcRenderer.invoke('service:open', id),
   scanWorkspacePorts: (target) => ipcRenderer.invoke('ports:scan', target),
   stopWorkspacePort: (target, id) => ipcRenderer.invoke('ports:stop', target, id),
   openWorkspacePort: (target, id) => ipcRenderer.invoke('ports:open', target, id),

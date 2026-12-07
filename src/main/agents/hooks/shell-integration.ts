@@ -49,16 +49,14 @@ if [[ -n "\${COTA_STARTUP_COMMAND-}" ]]; then
   printf '%s\\n' "$__cota_startup_command"
   if [[ -n "\${COTA_SHELL_ACTIVITY-}" ]]; then __cota_activity C; fi
   eval "$__cota_startup_command"
-  __cota_exit_status=$?
-  if [[ "\${COTA_SERVICE-}" = 1 ]]; then exit $__cota_exit_status; fi
   if [[ -n "\${COTA_SHELL_ACTIVITY-}" ]]; then __cota_activity D; fi
-  unset __cota_startup_command __cota_exit_status
+  unset __cota_startup_command
 fi
 `
 
 // Defer history until Bash loads HISTFILE, but keep foreground jobs out of PROMPT_COMMAND.
 const bashStartupCommand = `
-if [[ "\${COTA_SERVICE-}" != 1 && -t 0 ]]; then
+if [[ -t 0 ]]; then
   __cota_startup_history="$COTA_STARTUP_COMMAND"
   __cota_record_startup_command() {
     if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == 'declare -a '* ]]; then
@@ -85,7 +83,7 @@ ${shellStartupCommand}
 `
 
 const zshStartupCommand = `
-if [[ "\${COTA_SERVICE-}" = 1 || ! -o zle || ! -t 0 ]]; then
+if [[ ! -o zle || ! -t 0 ]]; then
 ${shellStartupCommand}
 else
   if [[ "\${widgets[zle-line-init]-}" != user:__cota_startup_line_init ]]; then
@@ -116,36 +114,13 @@ function __cota_startup_ready --on-event fish_prompt
 end
 `
 
-const fishStartupCommand = `
-if set -q COTA_STARTUP_COMMAND
-  set -l __cota_startup_command "$COTA_STARTUP_COMMAND"
-  set -e COTA_STARTUP_COMMAND
-  printf '%s\\n' "$__cota_startup_command"
-  if set -q COTA_SHELL_ACTIVITY; __cota_activity C; end
-  eval "$__cota_startup_command"
-  set -l __cota_exit_status $status
-  if test "$COTA_SERVICE" = 1; exit $__cota_exit_status; end
-  if set -q COTA_SHELL_ACTIVITY; __cota_activity D; end
-end
-`
-
 const powershellStartupCommand = `
 $cotaStartupCommand = $env:COTA_STARTUP_COMMAND
 Remove-Item Env:COTA_STARTUP_COMMAND
 Write-Host $cotaStartupCommand
 if ($env:COTA_SHELL_ACTIVITY) { __cota_activity C }
-if ($env:COTA_SERVICE -eq '1') {
-  $global:LASTEXITCODE = 0
-  try {
-    Invoke-Expression $cotaStartupCommand
-    $cotaSucceeded = $?
-    if (-not $cotaSucceeded -and $LASTEXITCODE -eq 0) { exit 1 }
-    exit $LASTEXITCODE
-  } catch { Write-Error $_; exit 1 }
-} else {
-  try { Invoke-Expression $cotaStartupCommand }
-  finally { if ($env:COTA_SHELL_ACTIVITY) { __cota_activity D } }
-}
+try { Invoke-Expression $cotaStartupCommand }
+finally { if ($env:COTA_SHELL_ACTIVITY) { __cota_activity D } }
 Remove-Variable cotaStartupCommand -ErrorAction SilentlyContinue
 `
 
@@ -159,8 +134,7 @@ export async function prepareAgentShell(
 ): Promise<string[] | undefined> {
   const name = basename(shell)
   const codex = (await inspectAgentHook('codex', env)).state === 'installed'
-  if (startupCommand !== undefined && (name !== 'fish' || env.COTA_SERVICE === '1'))
-    env.COTA_STARTUP_COMMAND = startupCommand
+  if (startupCommand !== undefined && name !== 'fish') env.COTA_STARTUP_COMMAND = startupCommand
   if (isWindows) {
     if (!/^(?:pwsh|powershell)\.exe$/i.test(name)) {
       if (startupCommand !== undefined)
@@ -212,11 +186,7 @@ Remove-Variable cotaCommand -ErrorAction SilentlyContinue
       '-C',
       (codex ? fishCodexShellFunction : '') +
         activity +
-        (startupCommand === undefined
-          ? ''
-          : env.COTA_SERVICE === '1'
-            ? fishStartupCommand
-            : fishStartupInput),
+        (startupCommand === undefined ? '' : fishStartupInput),
     ]
 
   const directory = join(

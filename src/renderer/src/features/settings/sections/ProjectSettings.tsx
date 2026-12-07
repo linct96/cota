@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, GitFork, Pencil, Play, Plus, Server, Terminal, Trash2 } from 'lucide-react'
+import { Check, Copy, GitFork, Pencil, Play, Plus, Terminal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { unwrap } from '../../../../../shared/contracts'
 import type { QuickCommand } from '../../../../../shared/contracts'
@@ -22,7 +22,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
@@ -343,17 +342,10 @@ export function ProjectSettings({ projectPath }: { projectPath: string }) {
                   <div className="quick-commands-list-row group/row flex items-center justify-between gap-4 px-4 py-2.5 transition-colors hover:bg-muted/30">
                     <div className="quick-commands-list-main flex min-w-0 flex-1 items-center gap-3">
                       <span
-                        className={cn(
-                          'quick-commands-list-mode-icon flex size-7 shrink-0 items-center justify-center rounded-md bg-muted',
-                          entry.mode === 'service' ? 'text-foreground' : 'text-muted-foreground',
-                        )}
+                        className="quick-commands-list-icon flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
                         aria-hidden="true"
                       >
-                        {entry.mode === 'service' ? (
-                          <Server className="size-3.5" />
-                        ) : (
-                          <Play className="size-3.5" />
-                        )}
+                        <Play className="size-3.5" />
                       </span>
                       <div className="quick-commands-list-content flex min-w-0 flex-1 flex-col gap-0.5">
                         <div className="quick-commands-list-heading flex min-w-0 flex-wrap items-center gap-2">
@@ -363,17 +355,6 @@ export function ProjectSettings({ projectPath }: { projectPath: string }) {
                           >
                             {entry.name}
                           </span>
-                          {entry.mode === 'service' && (
-                            <Badge
-                              className="quick-commands-list-service tabular-nums"
-                              variant="secondary"
-                            >
-                              服务
-                              {entry.port === undefined
-                                ? ''
-                                : ` · ${entry.port === 'auto' ? '自动端口' : entry.port}`}
-                            </Badge>
-                          )}
                         </div>
                         <code
                           className="quick-commands-list-command block truncate font-mono text-xs text-muted-foreground"

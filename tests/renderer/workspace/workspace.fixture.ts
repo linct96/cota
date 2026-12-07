@@ -144,8 +144,6 @@ beforeEach(() => {
     onNotificationSound: vi.fn(() => vi.fn()),
     onWarning: vi.fn(() => vi.fn()),
     closeTerminal: vi.fn().mockResolvedValue({ ok: true, value: true }),
-    stopService: vi.fn().mockResolvedValue({ ok: true }),
-    openService: vi.fn().mockResolvedValue({ ok: true }),
     scanWorkspacePorts: vi.fn(),
     stopWorkspacePort: vi.fn(),
     openWorkspacePort: vi.fn(),

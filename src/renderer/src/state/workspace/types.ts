@@ -10,7 +10,6 @@ import type {
   QuickCommand,
   ShellActivity,
   Shortcut,
-  TerminalService,
   TerminalSession,
   WorkspaceOpener,
   WorktreeRecord,
@@ -40,7 +39,6 @@ export interface TerminalTab {
   // shortcut: 连接失败已读仅保留在 Renderer；需要跨应用重启恢复时再迁移到 Host。
   errorRead?: boolean
   startupCommand?: string
-  service?: TerminalService
   closingStatus?: TerminalTab['status']
 }
 

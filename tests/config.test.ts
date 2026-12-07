@@ -216,15 +216,35 @@ describe('local JSON configuration', () => {
     expect(
       (await new ConfigStore(file, workspaceFile).load()).config.preferences.quickCommands,
     ).toEqual(quickCommands)
-    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+    const saved = {
       projects: ['/tmp/中文 项目'],
       settings: {
         terminal: { shellName: '我的 Bash', shellPath: '/bin/bash', scrollback: 1000 },
         quickCommands,
       },
-    })
+    }
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(saved)
     expect((await stat(file)).mode & 0o777).toBe(0o600)
-    await store.savePreferences({ ...store.snapshot().preferences, shellName: null })
+
+    await writeFile(
+      file,
+      JSON.stringify({
+        ...saved,
+        settings: {
+          ...saved.settings,
+          quickCommands: [
+            { ...quickCommands[0], mode: 'service', port: 'auto' },
+            { ...quickCommands[1], mode: 'task' },
+          ],
+        },
+      }),
+    )
+    const upgraded = new ConfigStore(file, workspaceFile)
+    const loaded = await upgraded.load()
+    expect(loaded.warning).toBeUndefined()
+    expect(loaded.config.preferences.quickCommands).toEqual(quickCommands)
+    await upgraded.savePreferences({ ...loaded.config.preferences, shellName: null })
+    expect(JSON.parse(await readFile(file, 'utf8')).settings.quickCommands).toEqual(quickCommands)
     expect((await new ConfigStore(file, workspaceFile).load()).config.preferences).toMatchObject({
       shellName: null,
       shellPath: '/bin/bash',

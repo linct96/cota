@@ -57,14 +57,6 @@ export interface QuickCommand {
   name: string
   command: string
   scope: { type: 'global' } | { type: 'project'; projectPath: string }
-  mode?: 'task' | 'service'
-  port?: number | 'auto'
-}
-
-export interface TerminalService {
-  commandId: string
-  name: string
-  port?: number
 }
 
 export type TerminalGpuAcceleration = 'auto' | 'on' | 'off'
@@ -435,7 +427,6 @@ export interface TerminalBinding extends WorkspaceTarget {
 
 export interface TerminalSession extends TerminalBinding {
   shellActivity?: ShellActivity
-  service?: TerminalService
   id: string
   cols: number
   rows: number
@@ -467,7 +458,6 @@ export type CreateTerminal = WorkspaceTarget &
     cols: number
     rows: number
     startupCommand?: string
-    service?: { commandId: string }
   }
 
 export interface AppExitProgress {
@@ -624,8 +614,6 @@ export interface DesktopAPI {
   resizeTerminal: (id: string, cols: number, rows: number) => Promise<Result<void>>
   acknowledge: (id: string, attachmentId: string, length: number) => void
   closeTerminal: (id: string) => Promise<Result<boolean>>
-  stopService: (id: string) => Promise<Result<void>>
-  openService: (id: string) => Promise<Result<void>>
   scanWorkspacePorts: (target: WorkspaceTarget) => Promise<Result<WorkspacePortSnapshot>>
   stopWorkspacePort: (target: WorkspaceTarget, id: string) => Promise<Result<boolean>>
   openWorkspacePort: (target: WorkspaceTarget, id: string) => Promise<Result<void>>

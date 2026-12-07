@@ -8,6 +8,8 @@ import {
   executable,
   preferences,
   projectDirectory,
+  savedQuickCommands,
+  startupCommand,
   terminalId,
 } from '../src/main/validation'
 import { resolveShell, shellEnvironment } from '../src/main/system/shell'
@@ -64,6 +66,36 @@ describe('trust boundary validation', () => {
     expect(
       preferences({ ...DEFAULT_CONFIG.preferences, quickCommands: undefined }).quickCommands,
     ).toEqual([])
+  })
+
+  const quickCommand = {
+    id: 'dev',
+    name: ' 开发服务 ',
+    command: 'echo one\r\necho two\r',
+    scope: { type: 'project', projectPath: join(tmpdir(), 'cota 中文 ; quick') },
+  }
+
+  it('normalizes saved quick commands and startup line endings', () => {
+    expect(savedQuickCommands([])).toEqual([])
+    expect(savedQuickCommands([quickCommand])).toEqual([
+      { ...quickCommand, name: '开发服务', command: 'echo one\necho two\n' },
+    ])
+    expect(startupCommand(quickCommand.command)).toBe('echo one\necho two\n')
+  })
+
+  it.each([
+    ['missing', undefined],
+    ['duplicate', [quickCommand, quickCommand]],
+    ['invalid ID', [{ ...quickCommand, id: '../bad' }]],
+    ['control characters', [{ ...quickCommand, command: '\u001b[31m' }]],
+    ['blank command', [{ ...quickCommand, command: ' ' }]],
+    ['overlong command', [{ ...quickCommand, command: 'a'.repeat(8193) }]],
+    [
+      'relative project',
+      [{ ...quickCommand, scope: { type: 'project', projectPath: 'relative' } }],
+    ],
+  ])('rejects %s in saved quick commands', (_label, invalid) => {
+    expect(() => savedQuickCommands(invalid)).toThrow()
   })
 
   it.each(['auto', 'on', 'off'])('accepts GPU acceleration mode %s', (mode) => {

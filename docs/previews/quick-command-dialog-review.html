@@ -1,0 +1,3235 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        const stored = localStorage.getItem('cota-quick-command-review-scheme')
+        if (stored === 'light' || stored === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = stored
+        }
+      } catch {
+        // Ignore storage errors in restricted environments.
+      }
+    </script>
+    <title>Cota · 新增快捷命令弹窗审查与优化方案（shadcn/ui 最佳实践）</title>
+    <style>
+      /* ==========================================================================
+         Design Tokens — 严格对齐 Cota DESIGN.md (base-mira / Neutral / Graphite Studio)
+         ========================================================================== */
+      :root {
+        color-scheme: light dark;
+        --font-sans:
+          'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC',
+          'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+        --font-mono:
+          'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+          monospace;
+
+        --background: light-dark(oklch(1 0 0), oklch(0.252 0 0));
+        --page-bg: light-dark(oklch(0.976 0 0), oklch(0.205 0 0));
+        --card: light-dark(oklch(1 0 0), oklch(0.278 0 0));
+        --popover: light-dark(oklch(1 0 0), oklch(0.295 0 0));
+        --muted: light-dark(oklch(0.968 0 0), oklch(0.215 0 0));
+        --secondary: light-dark(oklch(0.965 0 0), oklch(0.312 0 0));
+        --accent: light-dark(oklch(0.96 0 0), oklch(0.32 0 0));
+
+        --foreground: light-dark(oklch(0.145 0 0), oklch(0.935 0 0));
+        --text-normal: light-dark(oklch(0.371 0 0), oklch(0.845 0 0));
+        --muted-foreground: light-dark(oklch(0.556 0 0), oklch(0.715 0 0));
+        --app-muted-foreground: light-dark(oklch(0.488 0 0), oklch(0.715 0 0));
+
+        --primary: light-dark(oklch(0.205 0 0), oklch(0.922 0 0));
+        --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.205 0 0));
+
+        --border: light-dark(oklch(0.915 0 0), oklch(1 0 0 / 12%));
+        --input: light-dark(oklch(0.89 0 0), oklch(1 0 0 / 16%));
+        --input-bg: light-dark(oklch(0.965 0 0 / 45%), oklch(1 0 0 / 5%));
+        --ring: light-dark(oklch(0.708 0 0), oklch(0.6 0 0));
+
+        --destructive: light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216));
+        --destructive-bg: light-dark(
+          color-mix(in oklab, oklch(0.577 0.245 27.325) 7%, var(--background)),
+          color-mix(in oklab, oklch(0.704 0.191 22.216) 13%, var(--background))
+        );
+        --destructive-border: light-dark(
+          color-mix(in oklab, oklch(0.577 0.245 27.325) 28%, var(--border)),
+          color-mix(in oklab, oklch(0.704 0.191 22.216) 36%, var(--border))
+        );
+        --destructive-ring: light-dark(
+          color-mix(in oklab, oklch(0.577 0.245 27.325) 20%, transparent),
+          color-mix(in oklab, oklch(0.704 0.191 22.216) 35%, transparent)
+        );
+
+        --warning: light-dark(#a16207, #fbbf24);
+        --warning-bg: light-dark(
+          color-mix(in oklab, #a16207 8%, var(--background)),
+          color-mix(in oklab, #fbbf24 12%, var(--background))
+        );
+        --warning-border: light-dark(
+          color-mix(in oklab, #a16207 26%, var(--border)),
+          color-mix(in oklab, #fbbf24 30%, var(--border))
+        );
+
+        --success: light-dark(#166534, #86efac);
+        --success-bg: light-dark(
+          color-mix(in oklab, #166534 8%, var(--background)),
+          color-mix(in oklab, #86efac 12%, var(--background))
+        );
+        --success-border: light-dark(
+          color-mix(in oklab, #166534 25%, var(--border)),
+          color-mix(in oklab, #86efac 28%, var(--border))
+        );
+
+        --radius-xs: 4px;
+        --radius-sm: 6px;
+        --radius-md: 8px;
+        --radius-lg: 10px;
+        --radius-xl: 14px;
+        --shadow-dialog: light-dark(
+          0 12px 32px -8px rgba(0, 0, 0, 0.12),
+          0 18px 42px -10px rgba(0, 0, 0, 0.55)
+        );
+        --shadow-popover: light-dark(
+          0 6px 18px -4px rgba(0, 0, 0, 0.12),
+          0 10px 26px -4px rgba(0, 0, 0, 0.5)
+        );
+      }
+
+      :root:has(> head > meta[name='color-scheme'][content='dark']) {
+        color-scheme: dark;
+      }
+      :root:has(> head > meta[name='color-scheme'][content='light']) {
+        color-scheme: light;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        font-family: var(--font-sans);
+        font-size: 13px;
+        line-height: 1.55;
+        color: var(--foreground);
+        background: var(--page-bg);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      code,
+      pre,
+      .font-mono {
+        font-family: var(--font-mono);
+      }
+
+      /* ==========================================================================
+         Page Shell & Top Navigation
+         ========================================================================== */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        height: 48px;
+        padding: 0 24px;
+        background: color-mix(in oklab, var(--background) 88%, transparent);
+        backdrop-filter: blur(10px);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .topbar-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .topbar-title {
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .topbar-badge {
+        display: inline-flex;
+        align-items: center;
+        height: 20px;
+        padding: 0 7px;
+        border-radius: 9999px;
+        font-size: 11px;
+        font-weight: 500;
+        background: var(--secondary);
+        color: var(--app-muted-foreground);
+        border: 1px solid var(--border);
+        white-space: nowrap;
+      }
+
+      .topbar-nav {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .topbar-link {
+        display: inline-flex;
+        align-items: center;
+        height: 28px;
+        padding: 0 10px;
+        border-radius: var(--radius-sm);
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--muted-foreground);
+        text-decoration: none;
+        transition:
+          background-color 120ms ease,
+          color 120ms ease;
+      }
+
+      .topbar-link:hover {
+        background: var(--accent);
+        color: var(--foreground);
+      }
+
+      .theme-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        background: var(--background);
+        color: var(--foreground);
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 120ms ease;
+      }
+
+      .theme-toggle:hover {
+        background: var(--accent);
+      }
+
+      .container {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 28px 24px 80px;
+        display: flex;
+        flex-direction: column;
+        gap: 36px;
+      }
+
+      .section {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        scroll-margin-top: 64px;
+      }
+
+      .section-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .section-title {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+
+      .section-subtitle {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted-foreground);
+      }
+
+      /* ==========================================================================
+         Executive Verdict & Issue Grid
+         ========================================================================== */
+      .verdict-card {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 20px;
+        align-items: center;
+        padding: 18px 20px;
+        border-radius: var(--radius-xl);
+        background: var(--card);
+        border: 1px solid var(--border);
+      }
+
+      .verdict-eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--warning);
+        margin-bottom: 6px;
+      }
+
+      .verdict-heading {
+        margin: 0 0 6px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+
+      .verdict-body {
+        margin: 0;
+        font-size: 12.5px;
+        color: var(--text-normal);
+        max-width: 72ch;
+      }
+
+      .verdict-metrics {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(96px, 1fr));
+        gap: 10px;
+      }
+
+      .metric-box {
+        padding: 10px 12px;
+        border-radius: var(--radius-md);
+        background: var(--muted);
+        border: 1px solid var(--border);
+        text-align: center;
+      }
+
+      .metric-value {
+        font-size: 18px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.2;
+      }
+
+      .metric-value.is-danger {
+        color: var(--destructive);
+      }
+      .metric-value.is-warn {
+        color: var(--warning);
+      }
+      .metric-value.is-ok {
+        color: var(--success);
+      }
+
+      .metric-label {
+        margin-top: 3px;
+        font-size: 11px;
+        color: var(--muted-foreground);
+      }
+
+      .issues-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        gap: 12px;
+      }
+
+      .issue-card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 14px 16px;
+        border-radius: var(--radius-lg);
+        background: var(--card);
+        border: 1px solid var(--border);
+      }
+
+      .issue-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .severity-pill {
+        display: inline-flex;
+        align-items: center;
+        height: 19px;
+        padding: 0 7px;
+        border-radius: 9999px;
+        font-size: 10.5px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .severity-pill.p0 {
+        background: var(--destructive-bg);
+        color: var(--destructive);
+        border: 1px solid var(--destructive-border);
+      }
+
+      .severity-pill.p1 {
+        background: var(--warning-bg);
+        color: var(--warning);
+        border: 1px solid var(--warning-border);
+      }
+
+      .severity-pill.p2 {
+        background: var(--secondary);
+        color: var(--app-muted-foreground);
+        border: 1px solid var(--border);
+      }
+
+      .issue-ref {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--muted-foreground);
+      }
+
+      .issue-title {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .issue-desc {
+        margin: 0;
+        font-size: 12px;
+        color: var(--text-normal);
+      }
+
+      .issue-fix {
+        margin-top: auto;
+        padding-top: 8px;
+        border-top: 1px dashed var(--border);
+        font-size: 11.5px;
+        color: var(--success);
+      }
+
+      /* ==========================================================================
+         Interactive Scenario Bar & Side-by-Side Comparison Stage
+         ========================================================================== */
+      .scenario-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 10px 12px;
+        border-radius: var(--radius-lg);
+        background: var(--card);
+        border: 1px solid var(--border);
+      }
+
+      .scenario-label {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--muted-foreground);
+        margin-right: 4px;
+      }
+
+      .scenario-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 26px;
+        padding: 0 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--background);
+        color: var(--text-normal);
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: all 120ms ease;
+      }
+
+      .scenario-btn:hover {
+        background: var(--accent);
+        color: var(--foreground);
+      }
+
+      .scenario-btn[data-active='true'] {
+        background: var(--primary);
+        color: var(--primary-foreground);
+        border-color: var(--primary);
+      }
+
+      .scenario-note {
+        width: 100%;
+        margin-top: 4px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+        font-size: 12px;
+        color: var(--text-normal);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .scenario-note-highlight {
+        font-weight: 500;
+        color: var(--foreground);
+      }
+
+      .stage-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+        align-items: start;
+      }
+
+      .stage-column {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .stage-caption {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 0 2px;
+      }
+
+      .stage-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .stage-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 9999px;
+      }
+
+      .stage-dot.before {
+        background: var(--destructive);
+      }
+      .stage-dot.after {
+        background: var(--success);
+      }
+
+      .stage-meta {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--muted-foreground);
+      }
+
+      .stage-canvas {
+        position: relative;
+        min-height: 540px;
+        padding: 24px 18px;
+        border-radius: var(--radius-xl);
+        background: radial-gradient(
+            circle at 1px 1px,
+            color-mix(in oklab, var(--foreground) 9%, transparent) 1px,
+            transparent 0
+          )
+          0 0 / 16px 16px var(--muted);
+        border: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 14px;
+      }
+
+      /* ==========================================================================
+         Simulated shadcn/ui base-mira Dialog & Form Controls (1:1 visual fidelity)
+         ========================================================================== */
+      .ui-dialog {
+        position: relative;
+        width: 100%;
+        border-radius: var(--radius-xl);
+        background: var(--popover);
+        color: var(--foreground);
+        padding: 16px;
+        font-size: 12px;
+        line-height: 1.5;
+        box-shadow: var(--shadow-dialog);
+        border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .ui-dialog.before-dialog {
+        max-width: 384px; /* 当前 sm:max-w-sm */
+      }
+
+      .ui-dialog.after-dialog {
+        max-width: 448px; /* 优化后 sm:max-w-md */
+      }
+
+      .ui-dialog-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .ui-dialog-title {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 500;
+        line-height: 1.35;
+      }
+
+      .ui-close-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--muted-foreground);
+        cursor: pointer;
+        transition:
+          background-color 120ms ease,
+          color 120ms ease;
+      }
+
+      .ui-close-btn:hover:not(:disabled) {
+        background: var(--muted);
+        color: var(--foreground);
+      }
+
+      .ui-close-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+
+      .ui-form {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .ui-field-group {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .ui-field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+        border: 0;
+        padding: 0;
+        margin: 0;
+      }
+
+      .ui-field[data-orientation='horizontal'] {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .ui-field-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .ui-field-label {
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.35;
+        color: var(--foreground);
+        transition:
+          color 120ms ease,
+          opacity 120ms ease;
+      }
+
+      .ui-field[data-invalid='true'] > .ui-field-label,
+      .ui-field[data-invalid='true'] > .ui-field-header > .ui-field-label {
+        color: var(--destructive);
+      }
+
+      /* 仅优化版正确响应 data-disabled（本地 field.tsx 原本漏了这条） */
+      .after-dialog .ui-field[data-disabled='true'] .ui-field-label,
+      .after-dialog .ui-fieldset[data-disabled='true'] .ui-field-legend {
+        opacity: 0.5;
+      }
+
+      .ui-char-count {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        font-variant-numeric: tabular-nums;
+        color: var(--muted-foreground);
+      }
+
+      .ui-char-count[data-over='true'] {
+        color: var(--destructive);
+        font-weight: 600;
+      }
+
+      .ui-fieldset {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        border: 0;
+        padding: 0;
+        margin: 0;
+        min-width: 0;
+      }
+
+      .ui-field-legend {
+        padding: 0;
+        margin: 0 0 6px;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.35;
+        color: var(--foreground);
+        transition:
+          color 120ms ease,
+          opacity 120ms ease;
+      }
+
+      .ui-fieldset[data-invalid='true'] > .ui-field-legend {
+        color: var(--destructive);
+      }
+
+      .ui-input,
+      .ui-textarea,
+      .ui-select-trigger {
+        width: 100%;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--input);
+        background: var(--input-bg);
+        color: var(--foreground);
+        font-family: inherit;
+        font-size: 12px;
+        line-height: 1.5;
+        outline: none;
+        transition:
+          border-color 120ms ease,
+          box-shadow 120ms ease,
+          opacity 120ms ease;
+      }
+
+      .ui-input {
+        height: 28px;
+        padding: 2px 8px;
+      }
+
+      .ui-textarea {
+        min-height: 64px;
+        padding: 6px 8px;
+        resize: none;
+        font-family: var(--font-mono);
+      }
+
+      .after-dialog .ui-textarea {
+        max-height: 152px;
+        overflow-y: auto;
+      }
+
+      .before-dialog .ui-textarea {
+        /* 还原现状：field-sizing-content 且无 max-h */
+        overflow: hidden;
+      }
+
+      .ui-input::placeholder,
+      .ui-textarea::placeholder {
+        color: var(--muted-foreground);
+      }
+
+      .ui-input:focus-visible,
+      .ui-textarea:focus-visible,
+      .ui-select-trigger:focus-visible {
+        border-color: var(--ring);
+        box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 30%, transparent);
+      }
+
+      .ui-input[aria-invalid='true'],
+      .ui-textarea[aria-invalid='true'],
+      .ui-select-trigger[aria-invalid='true'] {
+        border-color: var(--destructive);
+        box-shadow: 0 0 0 2px var(--destructive-ring);
+      }
+
+      .ui-input:disabled,
+      .ui-textarea:disabled,
+      .ui-select-trigger:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      /* Segmented ToggleGroup */
+      .ui-toggle-group {
+        display: grid;
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--radius-md);
+        background: var(--muted);
+        border: 1px solid transparent;
+      }
+
+      .ui-toggle-group.cols-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .ui-toggle-group.cols-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .after-dialog .ui-toggle-group[aria-invalid='true'] {
+        border-color: var(--destructive);
+        box-shadow: 0 0 0 2px var(--destructive-ring);
+      }
+
+      .ui-toggle-item {
+        height: 26px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--app-muted-foreground);
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: all 120ms ease;
+        white-space: nowrap;
+      }
+
+      .ui-toggle-item:hover:not(:disabled) {
+        color: var(--foreground);
+      }
+
+      .ui-toggle-item[aria-pressed='true'] {
+        background: var(--background);
+        color: var(--foreground);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+      }
+
+      .ui-toggle-item:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      /* Custom Select (simulating Base UI Select) */
+      .ui-select-wrap {
+        position: relative;
+      }
+
+      .ui-select-trigger {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        height: 28px;
+        padding: 0 8px;
+        cursor: pointer;
+        text-align: left;
+      }
+
+      .ui-select-value {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex: 1;
+        overflow: hidden;
+      }
+
+      .ui-select-value-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ui-select-value-path {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--muted-foreground);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ui-select-placeholder {
+        color: var(--muted-foreground);
+      }
+
+      .ui-select-menu {
+        position: absolute;
+        top: calc(100% + 4px);
+        left: 0;
+        right: 0;
+        z-index: 30;
+        padding: 4px;
+        border-radius: var(--radius-md);
+        background: var(--popover);
+        border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
+        box-shadow: var(--shadow-popover);
+        display: none;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .ui-select-menu[data-open='true'] {
+        display: flex;
+      }
+
+      .ui-select-option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        padding: 5px 8px;
+        border: 0;
+        border-radius: var(--radius-xs);
+        background: transparent;
+        color: var(--foreground);
+        font-family: inherit;
+        font-size: 12px;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .ui-select-option:hover {
+        background: var(--accent);
+      }
+
+      .ui-select-option-main {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .ui-select-option-sub {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--muted-foreground);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ui-select-empty {
+        padding: 8px;
+        font-size: 11.5px;
+        color: var(--muted-foreground);
+        text-align: center;
+      }
+
+      /* Switch */
+      .ui-switch {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        width: 28px;
+        height: 17px;
+        padding: 1.5px;
+        border: 0;
+        border-radius: 9999px;
+        background: var(--input);
+        cursor: pointer;
+        transition: background-color 140ms ease;
+        flex-shrink: 0;
+      }
+
+      .ui-switch[aria-checked='true'] {
+        background: var(--primary);
+      }
+
+      .ui-switch:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .ui-switch-thumb {
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        background: var(--background);
+        transition: transform 140ms ease;
+      }
+
+      .ui-switch[aria-checked='true'] .ui-switch-thumb {
+        transform: translateX(11px);
+      }
+
+      /* Service Section Surface */
+      .before-service-section {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        border-top: 1px solid var(--border);
+        padding-top: 12px;
+      }
+
+      .after-service-card {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border);
+        background: color-mix(in oklab, var(--muted) 45%, transparent);
+      }
+
+      .ui-separator {
+        height: 1px;
+        width: 100%;
+        background: var(--border);
+      }
+
+      /* FieldError */
+      .ui-field-error {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: var(--destructive);
+      }
+
+      .ui-inline-fix-btn {
+        flex-shrink: 0;
+        height: 20px;
+        padding: 0 7px;
+        border-radius: var(--radius-xs);
+        border: 1px solid var(--destructive-border);
+        background: var(--destructive-bg);
+        color: var(--destructive);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .ui-inline-fix-btn:hover {
+        filter: brightness(0.95);
+      }
+
+      /* Alert */
+      .ui-alert {
+        display: grid;
+        gap: 2px;
+        padding: 8px 10px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--destructive-border);
+        background: var(--destructive-bg);
+        color: var(--destructive);
+        font-size: 11.5px;
+        line-height: 1.45;
+      }
+
+      .ui-alert.with-icon {
+        grid-template-columns: 14px minmax(0, 1fr);
+        column-gap: 8px;
+        align-items: start;
+      }
+
+      .ui-alert-title {
+        font-weight: 600;
+      }
+
+      .ui-alert-desc {
+        overflow-wrap: anywhere;
+      }
+
+      .ui-alert.before-alert {
+        background: var(--background);
+        border-color: var(--border);
+      }
+
+      /* Buttons & Footer */
+      .ui-dialog-footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+
+      .after-dialog .ui-dialog-footer {
+        justify-content: space-between;
+      }
+
+      .ui-kbd-hint {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 11px;
+        color: var(--muted-foreground);
+      }
+
+      .ui-kbd {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 18px;
+        padding: 0 4px;
+        border-radius: 4px;
+        border: 1px solid var(--border);
+        background: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 10px;
+        color: var(--app-muted-foreground);
+      }
+
+      .ui-footer-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .ui-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid transparent;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: all 120ms ease;
+      }
+
+      .ui-btn-outline {
+        border-color: var(--border);
+        background: transparent;
+        color: var(--foreground);
+      }
+
+      .ui-btn-outline:hover:not(:disabled) {
+        background: var(--accent);
+      }
+
+      .ui-btn-primary {
+        background: var(--primary);
+        color: var(--primary-foreground);
+      }
+
+      .ui-btn-primary:hover:not(:disabled) {
+        opacity: 0.88;
+      }
+
+      .ui-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .spinner {
+        width: 12px;
+        height: 12px;
+        border: 1.75px solid currentColor;
+        border-right-color: transparent;
+        border-radius: 9999px;
+        animation: spin 650ms linear infinite;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* Diagnostic callout under each simulated dialog */
+      .stage-callout {
+        width: 100%;
+        max-width: 448px;
+        padding: 10px 12px;
+        border-radius: var(--radius-md);
+        font-size: 11.5px;
+        line-height: 1.5;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--text-normal);
+      }
+
+      .stage-callout.is-before {
+        border-color: var(--destructive-border);
+        background: var(--destructive-bg);
+      }
+
+      .stage-callout.is-after {
+        border-color: var(--success-border);
+        background: var(--success-bg);
+      }
+
+      .stage-callout strong {
+        color: var(--foreground);
+      }
+
+      /* Crash banner simulation for SelectValue null bug */
+      .crash-overlay {
+        padding: 12px;
+        border-radius: var(--radius-md);
+        border: 1px dashed var(--destructive);
+        background: var(--destructive-bg);
+        color: var(--destructive);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        line-height: 1.5;
+      }
+
+      /* ==========================================================================
+         Tables & Code Diff Cards
+         ========================================================================== */
+      .table-card {
+        overflow-x: auto;
+        border-radius: var(--radius-lg);
+        background: var(--card);
+        border: 1px solid var(--border);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+
+      th,
+      td {
+        padding: 10px 12px;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid var(--border);
+      }
+
+      th {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--muted-foreground);
+        background: var(--muted);
+        white-space: nowrap;
+      }
+
+      tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .code-inline {
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--muted);
+        border: 1px solid var(--border);
+        font-family: var(--font-mono);
+        font-size: 11px;
+      }
+
+      .diff-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .code-card {
+        display: flex;
+        flex-direction: column;
+        border-radius: var(--radius-lg);
+        background: var(--card);
+        border: 1px solid var(--border);
+        overflow: hidden;
+      }
+
+      .code-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--border);
+        background: var(--muted);
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+
+      .code-card pre {
+        margin: 0;
+        padding: 12px;
+        font-size: 11px;
+        line-height: 1.55;
+        overflow-x: auto;
+        color: var(--text-normal);
+      }
+
+      .checklist {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 12px;
+      }
+
+      .checklist-item {
+        padding: 14px 16px;
+        border-radius: var(--radius-lg);
+        background: var(--card);
+        border: 1px solid var(--border);
+      }
+
+      .checklist-item h4 {
+        margin: 0 0 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+
+      .checklist-item ul {
+        margin: 0;
+        padding-left: 16px;
+        font-size: 12px;
+        color: var(--text-normal);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      @media (max-width: 960px) {
+        .verdict-card {
+          grid-template-columns: 1fr;
+        }
+        .stage-grid,
+        .diff-grid {
+          grid-template-columns: 1fr;
+        }
+        .topbar-nav {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="topbar-title">QuickCommandDialog 表单审查与优化方案</span>
+        <span class="topbar-badge">shadcn/ui base-mira · TanStack Form · Zod</span>
+      </div>
+      <nav class="topbar-nav" aria-label="章节导航">
+        <a class="topbar-link" href="#overview">审查总览</a>
+        <a class="topbar-link" href="#playground">交互对比沙盒</a>
+        <a class="topbar-link" href="#matrix">边界条件矩阵</a>
+        <a class="topbar-link" href="#standards">shadcn 规范对照</a>
+        <a class="topbar-link" href="#plan">落地改动清单</a>
+      </nav>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换明暗主题">
+        <span id="theme-icon">◐</span>
+        <span id="theme-label">切换主题</span>
+      </button>
+    </header>
+
+    <main class="container">
+      <!-- ====================================================================
+           1. Executive Verdict & Issues
+           ==================================================================== -->
+      <section class="section" id="overview">
+        <div class="section-header">
+          <h1 class="section-title">一、审查结论：是否符合 shadcn 标准最佳实践？</h1>
+          <p class="section-subtitle">
+            审查范围：QuickCommandDialog.tsx · schemas.ts · field.tsx · toggle-group.tsx ·
+            dialog.tsx
+          </p>
+        </div>
+
+        <div class="verdict-card">
+          <div>
+            <div class="verdict-eyebrow">● 部分合规 · 需补齐原语与边界治理</div>
+            <h2 class="verdict-heading">
+              核心框架选型正确，但存在 2 处真实缺陷（空值崩溃 / 草稿重置）与 8 项校验及交互偏离
+            </h2>
+            <p class="verdict-body">
+              当前弹窗已经使用了 <strong>TanStack Form + Zod</strong> 以及
+              <code>FieldGroup / Field / FieldError</code> 与
+              <code>data-invalid / aria-invalid</code> 绑定，整体方向正确。但深入核对
+              <strong>shadcn/ui（base-mira + Base UI）官方规范</strong>后发现：本地
+              <code>field.tsx</code> 缺失关键原语与禁用样式、<code>&lt;Field&gt;</code>
+              错误嵌套、<code>SelectValue</code> 空值会触发运行时崩溃、<code>mode: 'change'</code>
+              导致输入合法端口时逐字闪红报错，且端口自由文本语义混杂、弹窗过窄（384px）与多行脚本无高度上限。
+            </p>
+          </div>
+          <div class="verdict-metrics">
+            <div class="metric-box">
+              <div class="metric-value is-danger">2</div>
+              <div class="metric-label">P0 崩溃 / 丢稿</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-value is-warn">4</div>
+              <div class="metric-label">P1 校验 / 边界</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-value is-ok">4</div>
+              <div class="metric-label">P2 规范 / 视觉</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="issues-grid">
+          <article class="issue-card">
+            <div class="issue-head">
+              <span class="severity-pill p0">P0 运行时崩溃</span>
+              <span class="issue-ref">QuickCommandDialog.tsx:303,321</span>
+            </div>
+            <h3 class="issue-title">Base UI SelectValue 传入 render 函数会在 value=null 时崩溃</h3>
+            <p class="issue-desc">
+              <code>Select</code> 传 <code>value={field.state.value || null}</code>，而 Base UI 的
+              <code>SelectValue</code> 遇到函数子元素时会直接执行 <code>children(null)</code>（跳过
+              <code>placeholder</code>），调用 <code>value.split(...)</code> 直接抛出
+              <code>TypeError</code>。
+            </p>
+            <div class="issue-fix">
+              优化：按 Base UI 规范向 Select 传入
+              <code>items</code>，并做空值兜底；同名目录补充缩写路径消歧。
+            </div>
+          </article>
+
+          <article class="issue-card">
+            <div class="issue-head">
+              <span class="severity-pill p0">P0 草稿丢失</span>
+              <span class="issue-ref">QuickCommandDialog.tsx:114-124,127</span>
+            </div>
+            <h3 class="issue-title">后台 projects 变更重置表单 + 无防误触保护</h3>
+            <p class="issue-desc">
+              <code>useEffect</code> 依赖
+              <code>defaultProjectPath</code>，弹窗打开期间若项目列表变化会直接调用
+              <code>form.reset()</code> 清空用户输入；且弹窗隐藏了关闭按钮却未设
+              <code>disablePointerDismissal</code>，误点遮罩直接丢失长脚本。
+            </p>
+            <div class="issue-fix">
+              优化：仅在弹窗由关→开或切换编辑目标时 reset；开启关闭按钮并在脏表单时防遮罩误关闭。
+            </div>
+          </article>
+
+          <article class="issue-card">
+            <div class="issue-head">
+              <span class="severity-pill p1">P1 校验时机</span>
+              <span class="issue-ref">QuickCommandDialog.tsx:71</span>
+            </div>
+            <h3 class="issue-title">
+              mode: 'change' 导致输入 3000 / auto 逐字闪红，失焦反而不报错
+            </h3>
+            <p class="issue-desc">
+              键入 <code>3</code>→<code>30</code>→<code>300</code> 或
+              <code>a</code>→<code>au</code>→<code>aut</code> 时每一步立刻标红；但空框直接 Tab
+              失焦时不会触发校验，且提交失败后焦点停留在提交按钮而非首个错误字段。
+            </p>
+            <div class="issue-fix">
+              优化：改为
+              <code>revalidateLogic({ mode: 'blur', modeAfterSubmission: 'change' })</code
+              >，提交失败自动聚焦并滚动到首个错误字段。
+            </div>
+          </article>
+
+          <article class="issue-card">
+            <div class="issue-head">
+              <span class="severity-pill p1">P1 端口边界</span>
+              <span class="issue-ref">QuickCommandDialog.tsx:407 / schemas.ts:22</span>
+            </div>
+            <h3 class="issue-title">端口文本框语义混杂、maxLength=5 静默篡改端口、区分大小写</h3>
+            <p class="issue-desc">
+              单框混装「留空不分配 / auto / 1024-65535」，粘贴 <code>" 65535"</code> 会被
+              <code>maxLength={5}</code> 截成 <code>6553</code>，输入
+              <code>AUTO</code> 被拒，且未区分配额范围与格式错误。
+            </p>
+            <div class="issue-fix">
+              优化：拆为 3 态 <code>ToggleGroup</code>（不分配 / 自动分配 / 指定端口）+
+              纯数字输入框，用控件消除歧义与拼写错。
+            </div>
+          </article>
+
+          <article class="issue-card">
+            <div class="issue-head">
+              <span class="severity-pill p1">P1 截断与失控</span>
+              <span class="issue-ref">QuickCommandDialog.tsx:174,207</span>
+            </div>
+            <h3 class="issue-title">maxLength 静默吞字使 Zod 长度校验失效 + Textarea 无高度上限</h3>
+            <p class="issue-desc">
+              粘贴 90 字名称被浏览器静默截断，Zod 的 <code>名称最多 80 字符</code> 几乎永不触发；
+              <code>Textarea</code> 采用 <code>field-sizing-content</code> 却无
+              <code>max-h</code>，粘贴长脚本直接撑爆弹窗。
+            </p>
+            <div class="issue-fix">
+              优化：放开静默截断改为接近/超限时浮现计数 + Zod 明确报错；Textarea 加
+              <code>max-h-40 overflow-y-auto</code> 与 <code>⌘↵</code> 提交。
+            </div>
+          </article>
+
+          <article class="issue-card">
+            <div class="issue-head">
+              <span class="severity-pill p1">P1 失效状态</span>
+              <span class="issue-ref">QuickCommandDialog.tsx:83,437</span>
+            </div>
+            <h3 class="issue-title">已移除项目延迟到提交才报错 + 底部 Alert 不会自动清除</h3>
+            <p class="issue-desc">
+              编辑指向已删除项目的命令时，打开无行内提示、Select
+              不标红，提交才抛错；用户修复输入后底部红色
+              <code>Alert</code> 仍滞留，且缺少图标、标题与 <code>wrap-anywhere</code>。
+            </p>
+            <div class="issue-fix">
+              优化：打开即检测失效项目并在
+              <code>projectPath</code> 行内标红；任意修改即清除旧提交错误，补齐 Alert 图标与标题。
+            </div>
+          </article>
+
+          <article class="issue-card">
+            <div class="issue-head">
+              <span class="severity-pill p2">P2 shadcn 原语</span>
+              <span class="issue-ref">field.tsx / QuickCommandDialog.tsx:235,356</span>
+            </div>
+            <h3 class="issue-title">Field 嵌套 fieldset 违规 + data-disabled 无效 + 手写分割线</h3>
+            <p class="issue-desc">
+              本地 <code>Field</code> 用 <code>&lt;fieldset&gt;</code> 实现导致嵌套，且缺少
+              <code>FieldSet/FieldLegend/orientation</code> 和
+              <code>group-data-[disabled=true]</code>；服务区手写 <code>border-t</code> 且提交按钮缺
+              <code>Spinner</code>。
+            </p>
+            <div class="issue-fix">
+              优化：对齐 upstream <code>base-mira/field.tsx</code>，用
+              <code>FieldSet + FieldLegend</code> 分组、<code>Field orientation="horizontal"</code>
+              排开关、<code>Spinner</code> 呈现提交态。
+            </div>
+          </article>
+
+          <article class="issue-card">
+            <div class="issue-head">
+              <span class="severity-pill p2">P2 视觉密度</span>
+              <span class="issue-ref">dialog.tsx:56 / toggle-group.tsx:45</span>
+            </div>
+            <h3 class="issue-title">弹窗宽度仅 384px 过窄 + ToggleGroup 缺 aria-invalid 样式</h3>
+            <p class="issue-desc">
+              默认 <code>sm:max-w-sm</code> 内宽仅 352px，常见 Shell 命令极易折行；<code
+                >ToggleGroup</code
+              >
+              无 <code>aria-invalid</code> 样式导致作用域报错无边框反馈。
+            </p>
+            <div class="issue-fix">
+              优化：弹窗放宽至 <code>sm:max-w-md</code>（448px），服务区收口为浅底边框容器，补齐
+              <code>ToggleGroup</code> 报错态环边。
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           2. Interactive Before / After Sandbox
+           ==================================================================== -->
+      <section class="section" id="playground">
+        <div class="section-header">
+          <h2 class="section-title">二、实时交互对比沙盒（可亲自录入体验边界差异）</h2>
+          <p class="section-subtitle">
+            点击下方场景预设同步驱动左右两版弹窗，也可直接在输入框中键入、失焦、切换开关或点击提交
+          </p>
+        </div>
+
+        <div class="scenario-toolbar" role="toolbar" aria-label="边界场景预设">
+          <span class="scenario-label">边界场景：</span>
+          <button type="button" class="scenario-btn" data-scenario="default" data-active="true">
+            1. 正常新增
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="port-typing">
+            2. 端口录入（3000 / auto）
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="empty-submit">
+            3. 空表单提交 + 焦点定位
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="overflow-script">
+            4. 超长名称 + 28行脚本
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="ansi-control">
+            5. 含 ANSI 控制字符
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="missing-project">
+            6. 项目已移除 + 同名目录
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="no-projects">
+            7. 无可用项目（0 项目）
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="submit-error">
+            8. 提交中 &amp; 保存失败
+          </button>
+
+          <div class="scenario-note">
+            <span id="scenario-explanation">
+              <span class="scenario-note-highlight">观察重点：</span>
+              对比宽度（384px vs
+              448px）、顶部关闭按钮、以及服务配置区块的视觉层级。可直接在两版输入框打字测试。
+            </span>
+            <button
+              type="button"
+              class="ui-btn ui-btn-outline"
+              id="simulate-typing-btn"
+              style="display: none"
+            >
+              ▶ 播放逐字输入 3000 对比
+            </button>
+          </div>
+        </div>
+
+        <div class="stage-grid">
+          <!-- LEFT: BEFORE -->
+          <div class="stage-column">
+            <div class="stage-caption">
+              <span class="stage-tag">
+                <span class="stage-dot before"></span>
+                当前实现（QuickCommandDialog 现状还原）
+              </span>
+              <span class="stage-meta">384px · mode: change · 静默截断</span>
+            </div>
+
+            <div class="stage-canvas">
+              <div
+                class="ui-dialog before-dialog"
+                id="before-dialog"
+                role="dialog"
+                aria-label="当前实现弹窗"
+              >
+                <div class="ui-dialog-header">
+                  <h3 class="ui-dialog-title" id="before-title">新增快捷命令</h3>
+                </div>
+
+                <form class="ui-form" id="before-form" novalidate>
+                  <div class="ui-field-group">
+                    <!-- Name -->
+                    <fieldset class="ui-field" id="before-name-field">
+                      <label class="ui-field-label" for="before-name">名称</label>
+                      <input
+                        id="before-name"
+                        class="ui-input"
+                        maxlength="80"
+                        autocomplete="off"
+                        placeholder="例如：启动开发服务"
+                      />
+                      <div class="ui-field-error" id="before-name-error" hidden></div>
+                    </fieldset>
+
+                    <!-- Command -->
+                    <fieldset class="ui-field" id="before-command-field">
+                      <label class="ui-field-label" for="before-command">Shell 命令</label>
+                      <textarea
+                        id="before-command"
+                        class="ui-textarea"
+                        rows="3"
+                        maxlength="8192"
+                        spellcheck="false"
+                        placeholder="pnpm dev"
+                      ></textarea>
+                      <div class="ui-field-error" id="before-command-error" hidden></div>
+                    </fieldset>
+
+                    <!-- Scope + Project (Nested fieldset!) -->
+                    <fieldset class="ui-field" id="before-scope-outer">
+                      <label class="ui-field-label">作用域</label>
+                      <div class="ui-toggle-group cols-2" role="group" aria-label="作用域">
+                        <button
+                          type="button"
+                          class="ui-toggle-item"
+                          data-before-scope="global"
+                          aria-pressed="false"
+                        >
+                          全局
+                        </button>
+                        <button
+                          type="button"
+                          class="ui-toggle-item"
+                          data-before-scope="project"
+                          aria-pressed="true"
+                        >
+                          指定项目
+                        </button>
+                      </div>
+
+                      <div id="before-project-wrap">
+                        <div class="ui-select-wrap" id="before-select-wrap">
+                          <button
+                            type="button"
+                            class="ui-select-trigger"
+                            id="before-project-trigger"
+                            aria-expanded="false"
+                          >
+                            <span class="ui-select-value" id="before-project-value">
+                              <span class="ui-select-value-name">cota</span>
+                            </span>
+                            <span style="color: var(--muted-foreground)">▾</span>
+                          </button>
+                          <div class="ui-select-menu" id="before-project-menu"></div>
+                        </div>
+                        <div class="crash-overlay" id="before-crash-box" hidden>
+                          Uncaught TypeError: Cannot read properties of null (reading 'split')<br />
+                          at QuickCommandDialog.tsx:322 (SelectValue render fn)<br />
+                          原因：value 为 null 时 Base UI 直接调用 children(null)
+                        </div>
+                        <div class="ui-field-error" id="before-project-error" hidden></div>
+                      </div>
+                    </fieldset>
+
+                    <!-- Service section -->
+                    <div class="before-service-section">
+                      <div class="ui-field" data-orientation="horizontal">
+                        <label class="ui-field-label" for="before-mode">作为长驻服务运行</label>
+                        <button
+                          type="button"
+                          role="switch"
+                          id="before-mode"
+                          class="ui-switch"
+                          aria-checked="false"
+                        >
+                          <span class="ui-switch-thumb"></span>
+                        </button>
+                      </div>
+
+                      <fieldset class="ui-field" id="before-port-field" hidden>
+                        <label class="ui-field-label" for="before-port">端口（可选）</label>
+                        <input
+                          id="before-port"
+                          class="ui-input font-mono"
+                          maxlength="5"
+                          spellcheck="false"
+                          placeholder="auto 或 1024–65535"
+                        />
+                        <div class="ui-field-error" id="before-port-error" hidden></div>
+                      </fieldset>
+                    </div>
+                  </div>
+
+                  <div class="ui-alert before-alert" id="before-alert" role="alert" hidden>
+                    <div class="ui-alert-desc" id="before-alert-text"></div>
+                  </div>
+
+                  <div class="ui-dialog-footer">
+                    <button type="button" class="ui-btn ui-btn-outline" id="before-cancel">
+                      取消
+                    </button>
+                    <button type="submit" class="ui-btn ui-btn-primary" id="before-submit">
+                      创建
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <div class="stage-callout is-before" id="before-callout">
+                <strong>当前痛点：</strong>宽度仅
+                <code>384px</code>，右上角无关闭按钮但点击遮罩会直接丢稿；切到端口场景试试键入
+                <code>3000</code>。
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT: AFTER -->
+          <div class="stage-column">
+            <div class="stage-caption">
+              <span class="stage-tag">
+                <span class="stage-dot after"></span>
+                优化方案（shadcn 标准原语 + 边界强化）
+              </span>
+              <span class="stage-meta">448px · blur → change · 3 态端口控件</span>
+            </div>
+
+            <div class="stage-canvas">
+              <div
+                class="ui-dialog after-dialog"
+                id="after-dialog"
+                role="dialog"
+                aria-label="优化方案弹窗"
+              >
+                <div class="ui-dialog-header">
+                  <h3 class="ui-dialog-title" id="after-title">新增快捷命令</h3>
+                  <button
+                    type="button"
+                    class="ui-close-btn"
+                    id="after-close-btn"
+                    aria-label="关闭"
+                    title="关闭（表单有改动时阻止遮罩误关）"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <form class="ui-form" id="after-form" novalidate>
+                  <div class="ui-field-group">
+                    <!-- Name -->
+                    <div class="ui-field" id="after-name-field" role="group">
+                      <div class="ui-field-header">
+                        <label class="ui-field-label" for="after-name">名称</label>
+                        <span class="ui-char-count" id="after-name-count" hidden>0 / 80</span>
+                      </div>
+                      <input
+                        id="after-name"
+                        class="ui-input"
+                        autocomplete="off"
+                        placeholder="例如：启动开发服务"
+                      />
+                      <div class="ui-field-error" id="after-name-error" hidden></div>
+                    </div>
+
+                    <!-- Command -->
+                    <div class="ui-field" id="after-command-field" role="group">
+                      <div class="ui-field-header">
+                        <label class="ui-field-label" for="after-command">Shell 命令</label>
+                        <span class="ui-char-count" id="after-command-count" hidden>0 / 8192</span>
+                      </div>
+                      <textarea
+                        id="after-command"
+                        class="ui-textarea"
+                        rows="3"
+                        spellcheck="false"
+                        placeholder="pnpm dev"
+                      ></textarea>
+                      <div class="ui-field-error" id="after-command-error" hidden></div>
+                    </div>
+
+                    <!-- Scope + Project using FieldSet + FieldLegend -->
+                    <fieldset class="ui-fieldset" id="after-scope-fieldset">
+                      <legend class="ui-field-legend">作用域</legend>
+                      <div
+                        class="ui-toggle-group cols-2"
+                        id="after-scope-group"
+                        role="group"
+                        aria-label="作用域"
+                      >
+                        <button
+                          type="button"
+                          class="ui-toggle-item"
+                          data-after-scope="global"
+                          aria-pressed="false"
+                        >
+                          全局
+                        </button>
+                        <button
+                          type="button"
+                          class="ui-toggle-item"
+                          data-after-scope="project"
+                          aria-pressed="true"
+                        >
+                          指定项目
+                        </button>
+                      </div>
+                      <div class="ui-field-error" id="after-scope-error" hidden></div>
+
+                      <div class="ui-field" id="after-project-field" role="group">
+                        <div class="ui-select-wrap" id="after-select-wrap">
+                          <button
+                            type="button"
+                            class="ui-select-trigger"
+                            id="after-project-trigger"
+                            aria-label="选择项目"
+                            aria-expanded="false"
+                          >
+                            <span class="ui-select-value" id="after-project-value">
+                              <span class="ui-select-value-name">cota</span>
+                              <span class="ui-select-value-path">~/Developer/github/cota</span>
+                            </span>
+                            <span style="color: var(--muted-foreground)">▾</span>
+                          </button>
+                          <div class="ui-select-menu" id="after-project-menu"></div>
+                        </div>
+                        <div class="ui-field-error" id="after-project-error" hidden></div>
+                      </div>
+                    </fieldset>
+
+                    <!-- Service Card Surface -->
+                    <div class="after-service-card" id="after-service-card">
+                      <div
+                        class="ui-field"
+                        id="after-mode-field"
+                        data-orientation="horizontal"
+                        role="group"
+                      >
+                        <label class="ui-field-label" for="after-mode">作为长驻服务运行</label>
+                        <button
+                          type="button"
+                          role="switch"
+                          id="after-mode"
+                          class="ui-switch"
+                          aria-checked="false"
+                        >
+                          <span class="ui-switch-thumb"></span>
+                        </button>
+                      </div>
+
+                      <div
+                        id="after-port-section"
+                        hidden
+                        style="display: none; flex-direction: column; gap: 10px"
+                      >
+                        <div class="ui-separator"></div>
+                        <fieldset class="ui-fieldset" id="after-port-fieldset">
+                          <legend class="ui-field-legend">端口分配</legend>
+                          <div
+                            class="ui-toggle-group cols-3"
+                            id="after-port-mode-group"
+                            role="group"
+                            aria-label="端口分配方式"
+                          >
+                            <button
+                              type="button"
+                              class="ui-toggle-item"
+                              data-port-mode="none"
+                              aria-pressed="true"
+                            >
+                              不分配
+                            </button>
+                            <button
+                              type="button"
+                              class="ui-toggle-item"
+                              data-port-mode="auto"
+                              aria-pressed="false"
+                            >
+                              自动分配
+                            </button>
+                            <button
+                              type="button"
+                              class="ui-toggle-item"
+                              data-port-mode="fixed"
+                              aria-pressed="false"
+                            >
+                              指定端口
+                            </button>
+                          </div>
+
+                          <div class="ui-field" id="after-port-input-field" role="group" hidden>
+                            <input
+                              id="after-port"
+                              class="ui-input font-mono"
+                              inputmode="numeric"
+                              spellcheck="false"
+                              placeholder="1024–65535，例如 3000"
+                            />
+                            <div class="ui-field-error" id="after-port-error" hidden></div>
+                          </div>
+                        </fieldset>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="ui-alert with-icon" id="after-alert" role="alert" hidden>
+                    <span aria-hidden="true" style="font-weight: 700; line-height: 1.35">!</span>
+                    <div>
+                      <div class="ui-alert-title" id="after-alert-title">无法保存快捷命令</div>
+                      <div class="ui-alert-desc" id="after-alert-text"></div>
+                    </div>
+                  </div>
+
+                  <div class="ui-dialog-footer">
+                    <span class="ui-kbd-hint" title="在命令行内按 ⌘ + Enter 可直接提交">
+                      <kbd class="ui-kbd">⌘</kbd><kbd class="ui-kbd">↵</kbd>
+                      <span>保存</span>
+                    </span>
+                    <div class="ui-footer-actions">
+                      <button type="button" class="ui-btn ui-btn-outline" id="after-cancel">
+                        取消
+                      </button>
+                      <button type="submit" class="ui-btn ui-btn-primary" id="after-submit">
+                        <span class="spinner" id="after-spinner" hidden></span>
+                        <span id="after-submit-label">创建</span>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+
+              <div class="stage-callout is-after" id="after-callout">
+                <strong>优化效果：</strong>448px 舒展宽度、零废话文案、控件即规则（3 态端口）、<code
+                  >blur → change</code
+                >
+                柔和校验，并支持 <code>⌘↵</code> 快捷提交。
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           3. Boundary Conditions & Error Messaging Matrix
+           ==================================================================== -->
+      <section class="section" id="matrix">
+        <div class="section-header">
+          <h2 class="section-title">三、边界条件报错提示与视觉交互矩阵</h2>
+          <p class="section-subtitle">
+            严格遵循 AGENTS.md：不在页面常驻规则废话，全部通过控件限制、字段级精准校验和失败反馈表达
+          </p>
+        </div>
+
+        <div class="table-card">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 110px">字段 / 维度</th>
+                <th style="width: 185px">边界条件</th>
+                <th style="width: 240px">当前实现表现</th>
+                <th>优化方案（交互 + 精准报错文案）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>名称 (name)</strong></td>
+                <td>仅输入空格 / 空值失焦</td>
+                <td>空框 Tab 失焦不报错；输入空格统一报「命令名称不能为空。」</td>
+                <td>
+                  <code>blur</code>
+                  即刻校验；区分空值（<code>请输入命令名称。</code>）与纯空白（<code>名称不能仅为空白字符。</code>）。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>名称 (name)</strong></td>
+                <td>粘贴 &gt; 80 字符</td>
+                <td><code>maxLength={80}</code> 静默截断，Zod 报错沦为死代码</td>
+                <td>
+                  移除静默截断；达到 65+ 字符时标签右侧浮现 <code>tabular-nums</code> 计数，超出 80
+                  字标红：<code>名称最多 80 字符（当前 92 字符）。</code>
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Shell 命令</strong></td>
+                <td>粘贴 30+ 行脚本</td>
+                <td><code>field-sizing-content</code> 无限增高，撑爆弹窗并将底部按钮挤出视野</td>
+                <td>
+                  增加 <code>max-h-40 overflow-y-auto</code>；支持
+                  <code>⌘/Ctrl + Enter</code> 提交；接近 8192 字符时浮现字数计数，超限明确报错。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Shell 命令</strong></td>
+                <td>含 ANSI 转义 / 控制字符</td>
+                <td>仅报「命令不能包含控制字符。」用户不知何处引起</td>
+                <td>
+                  报错精准指出：<code>命令包含不可见控制字符或终端转义符。</code> 并在错误行右侧提供
+                  <strong>「移除控制字符」</strong> 一键修复按钮。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>作用域 / 项目</strong></td>
+                <td>未选项目（value=null）</td>
+                <td>
+                  <strong>P0 崩溃：</strong><code>SelectValue</code> render 函数对
+                  <code>null</code> 执行 <code>.split()</code> 抛异常
+                </td>
+                <td>
+                  传标准 <code>items</code> 且空值安全渲染占位文案「选择项目」；外层
+                  <code>FieldSet</code> 联动标红，报错：<code>请选择要绑定的项目。</code>
+                </td>
+              </tr>
+              <tr>
+                <td><strong>作用域 / 项目</strong></td>
+                <td>编辑已移除项目的命令</td>
+                <td>打开时无异常提示，Select 假装选中；提交才在底部 Alert 报错</td>
+                <td>
+                  打开即识别失配项目，<code>projectPath</code> 立即
+                  <code>aria-invalid</code> 标红，行内报错：<code
+                    >原项目「legacy-api」已从工作区移除，请重新选择或切换为全局。</code
+                  >
+                </td>
+              </tr>
+              <tr>
+                <td><strong>作用域 / 项目</strong></td>
+                <td>多个同名目录仓库</td>
+                <td>下拉列表出现多个相同的 <code>api</code>，仅原生 title 可见路径</td>
+                <td>
+                  <code>SelectItem</code> 展示目录名 + 浅色等宽缩写路径（如
+                  <code>~/work/api</code>），选中态清晰无歧义。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>端口 (port)</strong></td>
+                <td>
+                  键入 <code>3000</code> / <code>auto</code> / <code>80</code> / <code> 65535</code>
+                </td>
+                <td>
+                  每键入前 3 个字符必闪红；<code>maxLength=5</code> 截成 <code>6553</code>；<code
+                    >AUTO</code
+                  >
+                  被拒
+                </td>
+                <td>
+                  改为
+                  <strong>3 态 ToggleGroup（不分配 / 自动分配 / 指定端口）</strong
+                  >；仅「指定端口」显示数字框（不设 5 字静默截断，自动 trim），精确区分
+                  <code>端口须为整数。</code> 与
+                  <code>端口须在 1024–65535 之间（系统保留端口不可用）。</code>
+                </td>
+              </tr>
+              <tr>
+                <td><strong>提交 &amp; 并发</strong></td>
+                <td>校验失败 / IPC 失败 / 达 50 条上限</td>
+                <td>提交失败不聚焦首错字段；修改表单后底部 Alert 残留；无 Spinner</td>
+                <td>
+                  校验失败自动聚焦并滚动至首个错误控件；表单任意改动自动清除旧 Alert；提交按钮配
+                  <code>Spinner</code>；底部 Alert 补齐 <code>CircleAlert</code> +
+                  <code>AlertTitle</code> + <code>wrap-anywhere</code>。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           4. shadcn/ui Standard Code Diffs
+           ==================================================================== -->
+      <section class="section" id="standards">
+        <div class="section-header">
+          <h2 class="section-title">四、shadcn/ui（base-mira）标准写法关键改造对照</h2>
+          <p class="section-subtitle">聚焦 4 处最影响规范一致性的代码片段</p>
+        </div>
+
+        <div class="diff-grid">
+          <div class="code-card">
+            <div class="code-card-head">
+              <span>1. 校验时机 + 自动聚焦首错字段</span>
+              <span class="issue-ref">QuickCommandDialog.tsx</span>
+            </div>
+            <pre><code>// Before: 输入每字闪红，空框失焦反而不校验
+validationLogic: revalidateLogic({ mode: 'change' }),
+validators: { onDynamic: quickCommandFormSchema },
+
+// After: blur 首次校验，提交后改实时纠错 + 首错自动聚焦
+validationLogic: revalidateLogic({
+  mode: 'blur',
+  modeAfterSubmission: 'change',
+}),
+validators: { onDynamic: quickCommandFormSchema },
+onSubmitInvalid: () =&gt; {
+  const firstInvalid = formRef.current?.querySelector&lt;HTMLElement&gt;(
+    '[aria-invalid="true"]',
+  )
+  firstInvalid?.focus()
+  firstInvalid?.scrollIntoView({ block: 'nearest' })
+},</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-card-head">
+              <span>2. 用 FieldSet + FieldLegend 取代嵌套 Field</span>
+              <span class="issue-ref">field.tsx + QuickCommandDialog.tsx</span>
+            </div>
+            <pre><code>// Before: &lt;Field&gt;(&lt;fieldset&gt;) 嵌套 &lt;Field&gt;，外层 label 不标红
+&lt;Field data-disabled={submitting}&gt;
+  &lt;FieldLabel&gt;作用域&lt;/FieldLabel&gt;
+  &lt;Field data-invalid={invalid}&gt;...&lt;/Field&gt;
+&lt;/Field&gt;
+
+// After: 对齐 upstream base-mira/field.tsx
+&lt;FieldSet data-disabled={submitting}&gt;
+  &lt;FieldLegend variant="label"&gt;作用域&lt;/FieldLegend&gt;
+  &lt;Field data-invalid={scopeInvalid}&gt;
+    &lt;ToggleGroup aria-invalid={scopeInvalid} ... /&gt;
+  &lt;/Field&gt;
+  {scope === 'project' &amp;&amp; (
+    &lt;Field data-invalid={projectInvalid}&gt;
+      &lt;Select items={projectItems} ... /&gt;
+      {projectInvalid &amp;&amp; &lt;FieldError errors={field.state.meta.errors} /&gt;}
+    &lt;/Field&gt;
+  )}
+&lt;/FieldSet&gt;</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-card-head">
+              <span>3. Base UI Select 传 items + 空值安全 + 路径消歧</span>
+              <span class="issue-ref">QuickCommandDialog.tsx</span>
+            </div>
+            <pre><code>// Before: value 为 null 时 value.split() 直接崩溃
+&lt;Select value={field.state.value || null}&gt;
+  &lt;SelectTrigger&gt;
+    &lt;SelectValue placeholder="选择项目"&gt;
+      {(value: string) =&gt; value.split(/[\\/]/).pop() || value}
+    &lt;/SelectValue&gt;
+  &lt;/SelectTrigger&gt;
+&lt;/Select&gt;
+
+// After: 标准 items + null 兜底 + 同名目录展示缩写路径
+const projectItems = projects.map((p) =&gt; ({
+  value: p,
+  label: folderName(p),
+  detail: abbreviateHomePath(p),
+}))
+&lt;Select items={projectItems} value={field.state.value || null}&gt;
+  &lt;SelectTrigger aria-invalid={invalid}&gt;
+    &lt;SelectValue placeholder="选择项目" /&gt;
+  &lt;/SelectTrigger&gt;
+  &lt;SelectContent align="start"&gt;
+    &lt;SelectGroup&gt;
+      {projectItems.map((item) =&gt; (
+        &lt;SelectItem key={item.value} value={item.value}&gt;
+          &lt;span className="truncate"&gt;{item.label}&lt;/span&gt;
+          &lt;span className="truncate font-mono text-2xs text-muted-foreground"&gt;
+            {item.detail}
+          &lt;/span&gt;
+        &lt;/SelectItem&gt;
+      ))}
+    &lt;/SelectGroup&gt;
+  &lt;/SelectContent&gt;
+&lt;/Select&gt;</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-card-head">
+              <span>4. 端口 3 态模型 + 仅打开瞬间重置草稿</span>
+              <span class="issue-ref">schemas.ts + QuickCommandDialog.tsx</span>
+            </div>
+            <pre><code>// 表单状态拆分为 portMode + portNumber，提交时映射回 QuickCommand.port
+portMode: 'none' | 'auto' | 'fixed',
+port: string, // 仅 portMode === 'fixed' 时校验 1024-65535
+
+// 仅在弹窗 open 从 false → true 或切换编辑 id 时 reset，
+// 防止后台 projects 刷新清空正在编辑的表单
+const prevOpenRef = useRef(false)
+useEffect(() =&gt; {
+  const justOpened = open &amp;&amp; !prevOpenRef.current
+  prevOpenRef.current = open
+  if (!justOpened) return
+  setError(undefined)
+  form.reset(initialValues)
+}, [open, command?.id])</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           5. Actionable Implementation Checklist
+           ==================================================================== -->
+      <section class="section" id="plan">
+        <div class="section-header">
+          <h2 class="section-title">五、建议落地改动清单（按优先级拆分）</h2>
+          <p class="section-subtitle">保持最小改动面，全部复用 Cota 现有 shadcn token 与组件</p>
+        </div>
+
+        <div class="checklist">
+          <div class="checklist-item">
+            <h4>1. 补齐基础原语（components/ui）</h4>
+            <ul>
+              <li>
+                对齐 <code>field.tsx</code> 与 upstream <code>base-mira</code>：新增
+                <code>FieldSet / FieldLegend / FieldContent / orientation</code>，修补
+                <code>group-data-[disabled=true]/field:opacity-50</code>。
+              </li>
+              <li>
+                为 <code>toggle-group.tsx</code> 补充 <code>aria-invalid</code> 边框/环边样式。
+              </li>
+              <li>补充 <code>Spinner</code>（或按钮内标准旋转指示器）供提交态复用。</li>
+            </ul>
+          </div>
+
+          <div class="checklist-item">
+            <h4>2. 修复 P0 隐患与表单状态（QuickCommandDialog）</h4>
+            <ul>
+              <li>
+                修复 <code>SelectValue</code> 空值崩溃，传入标准 <code>items</code> 并展示缩写路径。
+              </li>
+              <li>
+                修复
+                <code>useEffect</code>
+                依赖避免后台刷新冲掉草稿；脏表单时阻止遮罩误关闭并恢复右上角关闭按钮。
+              </li>
+              <li>提交失败自动聚焦首错字段；用户修改任意字段时自动清除底部旧提交报错。</li>
+            </ul>
+          </div>
+
+          <div class="checklist-item">
+            <h4>3. 升级校验与端口交互（schemas.ts + Dialog）</h4>
+            <ul>
+              <li>
+                切换 <code>revalidateLogic({ mode: 'blur', modeAfterSubmission: 'change' })</code>。
+              </li>
+              <li>
+                端口升级为 3 态 <code>ToggleGroup</code>（不分配 / 自动分配 / 指定端口）+
+                纯数字输入。
+              </li>
+              <li>
+                移除 <code>maxLength</code> 静默截断，改为临界字数提示 + Zod
+                报错；控制字符报错提供一键清理。
+              </li>
+              <li>失效项目在打开时即时标红提示，无需等到提交才暴露。</li>
+            </ul>
+          </div>
+
+          <div class="checklist-item">
+            <h4>4. 视觉打磨（对齐 DESIGN.md）</h4>
+            <ul>
+              <li>
+                弹窗宽度从 <code>sm:max-w-sm</code> 调整为 <code>sm:max-w-md</code>（448px）。
+              </li>
+              <li>
+                Shell 命令 <code>Textarea</code> 增加 <code>max-h-40 overflow-y-auto</code> 与
+                <code>⌘/Ctrl+Enter</code> 快捷提交。
+              </li>
+              <li>
+                服务区收口为浅底边框容器，底部 Alert 补齐 <code>CircleAlert</code> +
+                <code>AlertTitle</code> + <code>wrap-anywhere</code>。
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      ;(() => {
+        /* ========================================================================
+           Theme Switcher
+           ======================================================================== */
+        const metaScheme = document.querySelector('meta[name="color-scheme"]')
+        const themeBtn = document.getElementById('theme-toggle')
+        const themeLabel = document.getElementById('theme-label')
+        const themeIcon = document.getElementById('theme-icon')
+
+        function effectiveDark() {
+          if (metaScheme.content === 'dark') return true
+          if (metaScheme.content === 'light') return false
+          return window.matchMedia('(prefers-color-scheme: dark)').matches
+        }
+
+        function syncThemeButton() {
+          const dark = effectiveDark()
+          themeLabel.textContent = dark ? '浅色模式' : '深色模式'
+          themeIcon.textContent = dark ? '☀' : '☾'
+        }
+
+        themeBtn.addEventListener('click', () => {
+          const next = effectiveDark() ? 'light' : 'dark'
+          metaScheme.content = next
+          try {
+            localStorage.setItem('cota-quick-command-review-scheme', next)
+          } catch {}
+          syncThemeButton()
+        })
+        syncThemeButton()
+
+        /* ========================================================================
+           Mock Workspace Projects
+           ======================================================================== */
+        const DEFAULT_PROJECTS = [
+          {
+            path: '/Users/dev/Developer/github/cota',
+            name: 'cota',
+            display: '~/Developer/github/cota',
+          },
+          { path: '/Users/dev/work/api', name: 'api', display: '~/work/api' },
+          { path: '/Users/dev/personal/api', name: 'api', display: '~/personal/api' },
+        ]
+
+        const CONTROL_CHAR_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
+        const ANSI_OR_CONTROL_GLOBAL = /\x1b\[[0-9;]*[A-Za-z]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g
+
+        /* ========================================================================
+           BEFORE (Current Implementation Simulation)
+           ======================================================================== */
+        const beforeState = {
+          mode: 'create',
+          projects: [...DEFAULT_PROJECTS],
+          name: '',
+          command: '',
+          scope: 'project',
+          projectPath: DEFAULT_PROJECTS[0].path,
+          serviceMode: 'task',
+          port: '',
+          touched: { name: false, command: false, projectPath: false, port: false },
+          submitted: false,
+          submitting: false,
+          alertError: '',
+          simulateNullCrash: false,
+        }
+
+        const beforeEls = {
+          title: document.getElementById('before-title'),
+          form: document.getElementById('before-form'),
+          nameField: document.getElementById('before-name-field'),
+          name: document.getElementById('before-name'),
+          nameErr: document.getElementById('before-name-error'),
+          commandField: document.getElementById('before-command-field'),
+          command: document.getElementById('before-command'),
+          commandErr: document.getElementById('before-command-error'),
+          scopeBtns: document.querySelectorAll('[data-before-scope]'),
+          projectWrap: document.getElementById('before-project-wrap'),
+          selectWrap: document.getElementById('before-select-wrap'),
+          projectTrigger: document.getElementById('before-project-trigger'),
+          projectValue: document.getElementById('before-project-value'),
+          projectMenu: document.getElementById('before-project-menu'),
+          projectErr: document.getElementById('before-project-error'),
+          crashBox: document.getElementById('before-crash-box'),
+          modeSwitch: document.getElementById('before-mode'),
+          portField: document.getElementById('before-port-field'),
+          port: document.getElementById('before-port'),
+          portErr: document.getElementById('before-port-error'),
+          alert: document.getElementById('before-alert'),
+          alertText: document.getElementById('before-alert-text'),
+          cancel: document.getElementById('before-cancel'),
+          submit: document.getElementById('before-submit'),
+          callout: document.getElementById('before-callout'),
+        }
+
+        function validateBefore() {
+          const errs = {}
+          if (beforeState.name.length > 80) errs.name = '名称最多 80 字符。'
+          else if (!beforeState.name.trim()) errs.name = '命令名称不能为空。'
+          else if (/[\0\r\n]/.test(beforeState.name)) errs.name = '名称不能包含换行或空字符。'
+
+          if (beforeState.command.length > 8192) errs.command = '命令最多 8192 字符。'
+          else if (!beforeState.command.trim()) errs.command = 'Shell 命令不能为空。'
+          else if (CONTROL_CHAR_RE.test(beforeState.command))
+            errs.command = '命令不能包含控制字符。'
+
+          if (beforeState.scope === 'project' && !beforeState.projectPath.trim()) {
+            errs.projectPath = '请选择项目。'
+          }
+
+          const p = beforeState.port.trim()
+          if (
+            beforeState.serviceMode === 'service' &&
+            p &&
+            p !== 'auto' &&
+            (!/^\d+$/.test(p) || Number(p) < 1024 || Number(p) > 65535)
+          ) {
+            errs.port = '请输入 auto 或 1024–65535 的端口，留空则不分配。'
+          }
+          return errs
+        }
+
+        function autoGrowBeforeTextarea() {
+          beforeEls.command.style.height = 'auto'
+          beforeEls.command.style.height = Math.max(64, beforeEls.command.scrollHeight) + 'px'
+        }
+
+        function renderBefore() {
+          const errs = validateBefore()
+          // Current behavior: revalidateLogic({ mode: 'change' }) only validates on change/submit, NOT on blur!
+          // We store lastValidatedErrors to mirror real mode: 'change' behavior accurately.
+          beforeEls.title.textContent =
+            beforeState.mode === 'edit' ? '编辑快捷命令' : '新增快捷命令'
+          beforeEls.name.value = beforeState.name
+          beforeEls.command.value = beforeState.command
+          beforeEls.port.value = beforeState.port
+
+          const showErr = (key) =>
+            Boolean(beforeState.touched[key] && beforeState.validatedOnChangeOrSubmit && errs[key])
+
+          // Name
+          const nameBad = showErr('name')
+          beforeEls.nameField.dataset.invalid = String(nameBad)
+          beforeEls.name.setAttribute('aria-invalid', String(nameBad))
+          beforeEls.name.disabled = beforeState.submitting
+          beforeEls.nameErr.hidden = !nameBad
+          beforeEls.nameErr.textContent = nameBad ? errs.name : ''
+
+          // Command
+          const cmdBad = showErr('command')
+          beforeEls.commandField.dataset.invalid = String(cmdBad)
+          beforeEls.command.setAttribute('aria-invalid', String(cmdBad))
+          beforeEls.command.disabled = beforeState.submitting
+          beforeEls.commandErr.hidden = !cmdBad
+          beforeEls.commandErr.textContent = cmdBad ? errs.command : ''
+          autoGrowBeforeTextarea()
+
+          // Scope
+          beforeEls.scopeBtns.forEach((btn) => {
+            const val = btn.dataset.beforeScope
+            btn.setAttribute('aria-pressed', String(beforeState.scope === val))
+            btn.disabled =
+              beforeState.submitting || (val === 'project' && beforeState.projects.length === 0)
+          })
+
+          // Project select
+          beforeEls.projectWrap.hidden = beforeState.scope !== 'project'
+          if (beforeState.simulateNullCrash) {
+            beforeEls.selectWrap.hidden = true
+            beforeEls.crashBox.hidden = false
+          } else {
+            beforeEls.selectWrap.hidden = false
+            beforeEls.crashBox.hidden = true
+            const baseName = beforeState.projectPath
+              ? beforeState.projectPath.split(/[\\/]/).filter(Boolean).pop()
+              : ''
+            beforeEls.projectValue.innerHTML = baseName
+              ? `<span class="ui-select-value-name">${escapeHtml(baseName)}</span>`
+              : `<span class="ui-select-placeholder">选择项目</span>`
+            beforeEls.projectTrigger.disabled = beforeState.submitting
+            const projBad = showErr('projectPath')
+            beforeEls.projectTrigger.setAttribute('aria-invalid', String(projBad))
+            beforeEls.projectErr.hidden = !projBad
+            beforeEls.projectErr.textContent = projBad ? errs.projectPath : ''
+
+            beforeEls.projectMenu.innerHTML = beforeState.projects.length
+              ? beforeState.projects
+                  .map(
+                    (p) => `
+                  <button type="button" class="ui-select-option" data-before-opt="${escapeHtml(p.path)}" title="${escapeHtml(p.display)}">
+                    <span>${escapeHtml(p.name)}</span>
+                    <span>${p.path === beforeState.projectPath ? '✓' : ''}</span>
+                  </button>`,
+                  )
+                  .join('')
+              : `<div class="ui-select-empty">（空下拉）</div>`
+          }
+
+          // Service & Port
+          beforeEls.modeSwitch.setAttribute(
+            'aria-checked',
+            String(beforeState.serviceMode === 'service'),
+          )
+          beforeEls.modeSwitch.disabled = beforeState.submitting
+          beforeEls.portField.hidden = beforeState.serviceMode !== 'service'
+          const portBad = showErr('port')
+          beforeEls.portField.dataset.invalid = String(portBad)
+          beforeEls.port.setAttribute('aria-invalid', String(portBad))
+          beforeEls.port.disabled = beforeState.submitting
+          beforeEls.portErr.hidden = !portBad
+          beforeEls.portErr.textContent = portBad ? errs.port : ''
+
+          // Alert (notice: does NOT auto-clear on edit in current implementation)
+          beforeEls.alert.hidden = !beforeState.alertError
+          beforeEls.alertText.textContent = beforeState.alertError
+
+          // Footer
+          beforeEls.cancel.disabled = beforeState.submitting
+          beforeEls.submit.disabled = beforeState.submitting
+          beforeEls.submit.textContent = beforeState.submitting
+            ? '保存中…'
+            : beforeState.mode === 'edit'
+              ? '保存'
+              : '创建'
+        }
+
+        beforeEls.name.addEventListener('input', (e) => {
+          beforeState.name = e.target.value
+          beforeState.touched.name = true
+          beforeState.validatedOnChangeOrSubmit = true
+          renderBefore()
+        })
+        beforeEls.name.addEventListener('blur', () => {
+          beforeState.touched.name = true
+          // Mirrors mode: 'change' NOT validating on blur!
+          renderBefore()
+        })
+
+        beforeEls.command.addEventListener('input', (e) => {
+          beforeState.command = e.target.value
+          beforeState.touched.command = true
+          beforeState.validatedOnChangeOrSubmit = true
+          renderBefore()
+        })
+        beforeEls.command.addEventListener('blur', () => {
+          beforeState.touched.command = true
+          renderBefore()
+        })
+
+        beforeEls.scopeBtns.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            beforeState.scope = btn.dataset.beforeScope
+            beforeState.simulateNullCrash = false
+            renderBefore()
+          })
+        })
+
+        beforeEls.projectTrigger.addEventListener('click', () => {
+          const open = beforeEls.projectMenu.dataset.open === 'true'
+          beforeEls.projectMenu.dataset.open = String(!open)
+        })
+
+        beforeEls.projectMenu.addEventListener('click', (e) => {
+          const opt = e.target.closest('[data-before-opt]')
+          if (!opt) return
+          beforeState.projectPath = opt.dataset.beforeOpt
+          beforeState.touched.projectPath = true
+          beforeState.validatedOnChangeOrSubmit = true
+          beforeEls.projectMenu.dataset.open = 'false'
+          renderBefore()
+        })
+
+        beforeEls.modeSwitch.addEventListener('click', () => {
+          beforeState.serviceMode = beforeState.serviceMode === 'service' ? 'task' : 'service'
+          renderBefore()
+        })
+
+        beforeEls.port.addEventListener('input', (e) => {
+          beforeState.port = e.target.value
+          beforeState.touched.port = true
+          beforeState.validatedOnChangeOrSubmit = true
+          renderBefore()
+        })
+
+        beforeEls.form.addEventListener('submit', (e) => {
+          e.preventDefault()
+          beforeState.touched = { name: true, command: true, projectPath: true, port: true }
+          beforeState.validatedOnChangeOrSubmit = true
+          const errs = validateBefore()
+          if (Object.keys(errs).length > 0) {
+            renderBefore()
+            return
+          }
+          if (
+            beforeState.scope === 'project' &&
+            !beforeState.projects.some((p) => p.path === beforeState.projectPath)
+          ) {
+            beforeState.alertError = '所选项目已被移除，请重新选择。'
+            renderBefore()
+            return
+          }
+          beforeState.alertError = ''
+          beforeEls.callout.innerHTML =
+            '<strong>已提交：</strong>在当前实现中，校验通过后直接保存（未提示重名或端口语义）。'
+          renderBefore()
+        })
+
+        /* ========================================================================
+           AFTER (Optimized shadcn/ui Standard + Edge Cases)
+           ======================================================================== */
+        const afterState = {
+          mode: 'create',
+          projects: [...DEFAULT_PROJECTS],
+          name: '',
+          command: '',
+          scope: 'project',
+          projectPath: DEFAULT_PROJECTS[0].path,
+          missingProjectName: '',
+          serviceMode: 'task',
+          portMode: 'none', // 'none' | 'auto' | 'fixed'
+          port: '',
+          blurred: { name: false, command: false, projectPath: false, port: false },
+          submitted: false,
+          submitting: false,
+          alertTitle: '无法保存快捷命令',
+          alertError: '',
+        }
+
+        const afterEls = {
+          title: document.getElementById('after-title'),
+          closeBtn: document.getElementById('after-close-btn'),
+          form: document.getElementById('after-form'),
+          nameField: document.getElementById('after-name-field'),
+          name: document.getElementById('after-name'),
+          nameCount: document.getElementById('after-name-count'),
+          nameErr: document.getElementById('after-name-error'),
+          commandField: document.getElementById('after-command-field'),
+          command: document.getElementById('after-command'),
+          commandCount: document.getElementById('after-command-count'),
+          commandErr: document.getElementById('after-command-error'),
+          scopeFieldset: document.getElementById('after-scope-fieldset'),
+          scopeGroup: document.getElementById('after-scope-group'),
+          scopeBtns: document.querySelectorAll('[data-after-scope]'),
+          scopeErr: document.getElementById('after-scope-error'),
+          projectField: document.getElementById('after-project-field'),
+          projectTrigger: document.getElementById('after-project-trigger'),
+          projectValue: document.getElementById('after-project-value'),
+          projectMenu: document.getElementById('after-project-menu'),
+          projectErr: document.getElementById('after-project-error'),
+          modeField: document.getElementById('after-mode-field'),
+          modeSwitch: document.getElementById('after-mode'),
+          portSection: document.getElementById('after-port-section'),
+          portFieldset: document.getElementById('after-port-fieldset'),
+          portModeBtns: document.querySelectorAll('[data-port-mode]'),
+          portInputField: document.getElementById('after-port-input-field'),
+          port: document.getElementById('after-port'),
+          portErr: document.getElementById('after-port-error'),
+          alert: document.getElementById('after-alert'),
+          alertTitle: document.getElementById('after-alert-title'),
+          alertText: document.getElementById('after-alert-text'),
+          cancel: document.getElementById('after-cancel'),
+          submit: document.getElementById('after-submit'),
+          spinner: document.getElementById('after-spinner'),
+          submitLabel: document.getElementById('after-submit-label'),
+          callout: document.getElementById('after-callout'),
+        }
+
+        function validateAfter() {
+          const errs = {}
+          // Name: distinguish empty vs whitespace-only vs overflow vs control chars
+          if (afterState.name.length === 0) {
+            errs.name = '请输入命令名称。'
+          } else if (!afterState.name.trim()) {
+            errs.name = '名称不能仅为空白字符。'
+          } else if (/[\0\r\n]/.test(afterState.name)) {
+            errs.name = '名称不能包含换行或空字符。'
+          } else if (afterState.name.length > 80) {
+            errs.name = `名称最多 80 字符（当前 ${afterState.name.length} 字符）。`
+          }
+
+          // Command
+          if (afterState.command.length === 0) {
+            errs.command = '请输入 Shell 命令。'
+          } else if (!afterState.command.trim()) {
+            errs.command = 'Shell 命令不能仅为空白字符。'
+          } else if (CONTROL_CHAR_RE.test(afterState.command)) {
+            errs.command = '命令包含不可见控制字符或终端转义符。'
+            errs.commandHasControl = true
+          } else if (afterState.command.length > 8192) {
+            errs.command = `命令最多 8192 字符（当前 ${afterState.command.length} 字符）。`
+          }
+
+          // Scope + Project
+          if (afterState.scope === 'project') {
+            if (afterState.projects.length === 0) {
+              errs.projectPath = '当前工作区暂无可用项目，请切换为「全局」。'
+            } else if (!afterState.projectPath) {
+              errs.projectPath = '请选择要绑定的项目。'
+            } else if (!afterState.projects.some((p) => p.path === afterState.projectPath)) {
+              const missing =
+                afterState.missingProjectName ||
+                afterState.projectPath.split(/[\\/]/).filter(Boolean).pop()
+              errs.projectPath = `原项目「${missing}」已从工作区移除，请重新选择或切换为全局。`
+            }
+          }
+
+          // Port (only when service + fixed)
+          if (afterState.serviceMode === 'service' && afterState.portMode === 'fixed') {
+            const raw = afterState.port.trim()
+            if (!raw) {
+              errs.port = '请输入端口号，或切换为「不分配 / 自动分配」。'
+            } else if (!/^\d+$/.test(raw)) {
+              errs.port = '端口须为纯数字整数（例如 3000）。'
+            } else {
+              const num = Number(raw)
+              if (num < 1024 || num > 65535) {
+                errs.port = '端口须在 1024–65535 之间（0–1023 为系统保留端口）。'
+              }
+            }
+          }
+
+          return errs
+        }
+
+        function shouldShowAfterError(fieldKey) {
+          if (fieldKey === 'projectPath' && afterState.missingProjectName) return true
+          return Boolean(afterState.submitted || afterState.blurred[fieldKey])
+        }
+
+        function renderAfter() {
+          const errs = validateAfter()
+
+          afterEls.title.textContent = afterState.mode === 'edit' ? '编辑快捷命令' : '新增快捷命令'
+          afterEls.closeBtn.disabled = afterState.submitting
+          afterEls.form.setAttribute('aria-busy', String(afterState.submitting))
+          afterEls.name.value = afterState.name
+          afterEls.command.value = afterState.command
+          afterEls.port.value = afterState.port
+
+          // Name + threshold counter
+          const nameBad = Boolean(shouldShowAfterError('name') && errs.name)
+          afterEls.nameField.dataset.invalid = String(nameBad)
+          afterEls.nameField.dataset.disabled = String(afterState.submitting)
+          afterEls.name.setAttribute('aria-invalid', String(nameBad))
+          afterEls.name.disabled = afterState.submitting
+          afterEls.nameErr.hidden = !nameBad
+          afterEls.nameErr.textContent = nameBad ? errs.name : ''
+          const showNameCount = afterState.name.length >= 65
+          afterEls.nameCount.hidden = !showNameCount
+          afterEls.nameCount.textContent = `${afterState.name.length} / 80`
+          afterEls.nameCount.dataset.over = String(afterState.name.length > 80)
+
+          // Command + threshold counter + one-click clean button for control chars
+          const cmdBad = Boolean(shouldShowAfterError('command') && errs.command)
+          afterEls.commandField.dataset.invalid = String(cmdBad)
+          afterEls.commandField.dataset.disabled = String(afterState.submitting)
+          afterEls.command.setAttribute('aria-invalid', String(cmdBad))
+          afterEls.command.disabled = afterState.submitting
+          afterEls.commandErr.hidden = !cmdBad
+          if (cmdBad) {
+            afterEls.commandErr.innerHTML = errs.commandHasControl
+              ? `<span>${escapeHtml(errs.command)}</span><button type="button" class="ui-inline-fix-btn" id="clean-control-btn">移除控制字符</button>`
+              : escapeHtml(errs.command)
+          } else {
+            afterEls.commandErr.innerHTML = ''
+          }
+          const showCmdCount = afterState.command.length >= 7000
+          afterEls.commandCount.hidden = !showCmdCount
+          afterEls.commandCount.textContent = `${afterState.command.length} / 8192`
+          afterEls.commandCount.dataset.over = String(afterState.command.length > 8192)
+
+          // Scope & Project FieldSet
+          const projBad = Boolean(shouldShowAfterError('projectPath') && errs.projectPath)
+          afterEls.scopeFieldset.dataset.disabled = String(afterState.submitting)
+          afterEls.scopeFieldset.dataset.invalid = String(projBad)
+          afterEls.scopeBtns.forEach((btn) => {
+            const val = btn.dataset.afterScope
+            btn.setAttribute('aria-pressed', String(afterState.scope === val))
+            const noProjectsDisabled = val === 'project' && afterState.projects.length === 0
+            btn.disabled = afterState.submitting || noProjectsDisabled
+            btn.title = noProjectsDisabled ? '当前工作区暂无已打开项目' : ''
+          })
+
+          afterEls.projectField.hidden = afterState.scope !== 'project'
+          afterEls.projectField.dataset.invalid = String(projBad)
+          afterEls.projectField.dataset.disabled = String(afterState.submitting)
+          afterEls.projectTrigger.disabled = afterState.submitting
+          afterEls.projectTrigger.setAttribute('aria-invalid', String(projBad))
+
+          const selectedObj = afterState.projects.find((p) => p.path === afterState.projectPath)
+          if (selectedObj) {
+            afterEls.projectValue.innerHTML = `
+              <span class="ui-select-value-name">${escapeHtml(selectedObj.name)}</span>
+              <span class="ui-select-value-path">${escapeHtml(selectedObj.display)}</span>
+            `
+          } else if (afterState.missingProjectName) {
+            afterEls.projectValue.innerHTML = `
+              <span class="ui-select-value-name" style="color: var(--destructive)">${escapeHtml(afterState.missingProjectName)}（已移除）</span>
+            `
+          } else {
+            afterEls.projectValue.innerHTML = `<span class="ui-select-placeholder">选择项目</span>`
+          }
+
+          afterEls.projectMenu.innerHTML = afterState.projects.length
+            ? afterState.projects
+                .map(
+                  (p) => `
+                <button type="button" class="ui-select-option" data-after-opt="${escapeHtml(p.path)}">
+                  <span class="ui-select-option-main">
+                    <span>${escapeHtml(p.name)}</span>
+                    <span class="ui-select-option-sub">${escapeHtml(p.display)}</span>
+                  </span>
+                  <span>${p.path === afterState.projectPath ? '✓' : ''}</span>
+                </button>`,
+                )
+                .join('')
+            : `<div class="ui-select-empty">工作区暂无项目，可切换为「全局」</div>`
+
+          afterEls.projectErr.hidden = !projBad
+          afterEls.projectErr.textContent = projBad ? errs.projectPath : ''
+
+          // Service Card + 3-way Port
+          afterEls.modeField.dataset.disabled = String(afterState.submitting)
+          afterEls.modeSwitch.setAttribute(
+            'aria-checked',
+            String(afterState.serviceMode === 'service'),
+          )
+          afterEls.modeSwitch.disabled = afterState.submitting
+
+          const isService = afterState.serviceMode === 'service'
+          afterEls.portSection.style.display = isService ? 'flex' : 'none'
+          afterEls.portFieldset.dataset.disabled = String(afterState.submitting)
+
+          afterEls.portModeBtns.forEach((btn) => {
+            btn.setAttribute('aria-pressed', String(afterState.portMode === btn.dataset.portMode))
+            btn.disabled = afterState.submitting
+          })
+
+          const isFixedPort = isService && afterState.portMode === 'fixed'
+          afterEls.portInputField.hidden = !isFixedPort
+          const portBad = Boolean(isFixedPort && shouldShowAfterError('port') && errs.port)
+          afterEls.portInputField.dataset.invalid = String(portBad)
+          afterEls.portFieldset.dataset.invalid = String(portBad)
+          afterEls.port.setAttribute('aria-invalid', String(portBad))
+          afterEls.port.disabled = afterState.submitting
+          afterEls.portErr.hidden = !portBad
+          afterEls.portErr.textContent = portBad ? errs.port : ''
+
+          // Alert (auto-clears on edit!)
+          afterEls.alert.hidden = !afterState.alertError
+          afterEls.alertTitle.textContent = afterState.alertTitle
+          afterEls.alertText.textContent = afterState.alertError
+
+          // Footer
+          afterEls.cancel.disabled = afterState.submitting
+          afterEls.submit.disabled = afterState.submitting
+          afterEls.spinner.hidden = !afterState.submitting
+          afterEls.submitLabel.textContent = afterState.submitting
+            ? '保存中…'
+            : afterState.mode === 'edit'
+              ? '保存'
+              : '创建'
+        }
+
+        function clearAfterAlertOnEdit() {
+          if (afterState.alertError) afterState.alertError = ''
+        }
+
+        afterEls.name.addEventListener('input', (e) => {
+          afterState.name = e.target.value
+          clearAfterAlertOnEdit()
+          renderAfter()
+        })
+        afterEls.name.addEventListener('blur', () => {
+          afterState.blurred.name = true
+          renderAfter()
+        })
+
+        afterEls.command.addEventListener('input', (e) => {
+          afterState.command = e.target.value
+          clearAfterAlertOnEdit()
+          renderAfter()
+        })
+        afterEls.command.addEventListener('blur', () => {
+          afterState.blurred.command = true
+          renderAfter()
+        })
+        afterEls.command.addEventListener('keydown', (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault()
+            afterEls.form.requestSubmit()
+          }
+        })
+
+        afterEls.commandErr.addEventListener('click', (e) => {
+          if (e.target.id === 'clean-control-btn') {
+            afterState.command = afterState.command.replace(ANSI_OR_CONTROL_GLOBAL, '')
+            afterEls.callout.innerHTML =
+              '<strong>一键清理成功：</strong>已自动剔除 ANSI 转义码与不可见控制字符，无需手动肉眼排查。'
+            renderAfter()
+            afterEls.command.focus()
+          }
+        })
+
+        afterEls.scopeBtns.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            afterState.scope = btn.dataset.afterScope
+            if (afterState.scope === 'global') {
+              afterState.missingProjectName = ''
+            }
+            clearAfterAlertOnEdit()
+            renderAfter()
+          })
+        })
+
+        afterEls.projectTrigger.addEventListener('click', () => {
+          const open = afterEls.projectMenu.dataset.open === 'true'
+          afterEls.projectMenu.dataset.open = String(!open)
+        })
+
+        afterEls.projectMenu.addEventListener('click', (e) => {
+          const opt = e.target.closest('[data-after-opt]')
+          if (!opt) return
+          afterState.projectPath = opt.dataset.afterOpt
+          afterState.missingProjectName = ''
+          afterState.blurred.projectPath = true
+          afterEls.projectMenu.dataset.open = 'false'
+          clearAfterAlertOnEdit()
+          renderAfter()
+        })
+
+        afterEls.modeSwitch.addEventListener('click', () => {
+          afterState.serviceMode = afterState.serviceMode === 'service' ? 'task' : 'service'
+          clearAfterAlertOnEdit()
+          renderAfter()
+        })
+
+        afterEls.portModeBtns.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            afterState.portMode = btn.dataset.portMode
+            afterState.blurred.port = false
+            clearAfterAlertOnEdit()
+            renderAfter()
+            if (afterState.portMode === 'fixed') {
+              afterEls.port.focus()
+            }
+          })
+        })
+
+        afterEls.port.addEventListener('input', (e) => {
+          afterState.port = e.target.value
+          clearAfterAlertOnEdit()
+          renderAfter()
+        })
+        afterEls.port.addEventListener('blur', () => {
+          afterState.blurred.port = true
+          renderAfter()
+        })
+
+        afterEls.form.addEventListener('submit', (e) => {
+          e.preventDefault()
+          afterState.submitted = true
+          const errs = validateAfter()
+          renderAfter()
+          if (Object.keys(errs).length > 0) {
+            const firstInvalid = afterEls.form.querySelector('[aria-invalid="true"]')
+            if (firstInvalid) {
+              firstInvalid.focus()
+              firstInvalid.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+              afterEls.callout.innerHTML = `<strong>首错自动聚焦：</strong>已自动将键盘焦点移至首个错误控件（<code>#${escapeHtml(firstInvalid.id)}</code>），无需人工翻找。`
+            }
+            return
+          }
+          afterState.alertError = ''
+          const portSummary =
+            afterState.serviceMode === 'task'
+              ? '普通任务'
+              : afterState.portMode === 'none'
+                ? '长驻服务 · 不分配端口'
+                : afterState.portMode === 'auto'
+                  ? '长驻服务 · 自动分配端口'
+                  : `长驻服务 · 端口 ${afterState.port.trim()}`
+          afterEls.callout.innerHTML = `<strong>校验通过：</strong>${escapeHtml(afterState.name.trim())}（${portSummary}），准备安全持久化。`
+          renderAfter()
+        })
+
+        // Close custom select menus on outside click
+        document.addEventListener('click', (e) => {
+          if (!e.target.closest('#before-select-wrap')) {
+            beforeEls.projectMenu.dataset.open = 'false'
+          }
+          if (!e.target.closest('#after-select-wrap')) {
+            afterEls.projectMenu.dataset.open = 'false'
+          }
+        })
+
+        /* ========================================================================
+           Scenario Presets Controller
+           ======================================================================== */
+        let typingTimer = null
+        const scenarioBtns = document.querySelectorAll('.scenario-btn')
+        const scenarioExp = document.getElementById('scenario-explanation')
+        const simTypingBtn = document.getElementById('simulate-typing-btn')
+
+        function stopTypingSimulation() {
+          if (typingTimer) {
+            clearInterval(typingTimer)
+            typingTimer = null
+          }
+        }
+
+        function resetBothBase() {
+          stopTypingSimulation()
+          simTypingBtn.style.display = 'none'
+          beforeEls.projectMenu.dataset.open = 'false'
+          afterEls.projectMenu.dataset.open = 'false'
+
+          Object.assign(beforeState, {
+            mode: 'create',
+            projects: [...DEFAULT_PROJECTS],
+            name: '',
+            command: '',
+            scope: 'project',
+            projectPath: DEFAULT_PROJECTS[0].path,
+            serviceMode: 'task',
+            port: '',
+            touched: { name: false, command: false, projectPath: false, port: false },
+            validatedOnChangeOrSubmit: false,
+            submitting: false,
+            alertError: '',
+            simulateNullCrash: false,
+          })
+
+          Object.assign(afterState, {
+            mode: 'create',
+            projects: [...DEFAULT_PROJECTS],
+            name: '',
+            command: '',
+            scope: 'project',
+            projectPath: DEFAULT_PROJECTS[0].path,
+            missingProjectName: '',
+            serviceMode: 'task',
+            portMode: 'none',
+            port: '',
+            blurred: { name: false, command: false, projectPath: false, port: false },
+            submitted: false,
+            submitting: false,
+            alertTitle: '无法保存快捷命令',
+            alertError: '',
+          })
+        }
+
+        function applyScenario(key) {
+          resetBothBase()
+          scenarioBtns.forEach((b) => (b.dataset.active = String(b.dataset.scenario === key)))
+
+          switch (key) {
+            case 'default':
+              scenarioExp.innerHTML =
+                '<span class="scenario-note-highlight">观察重点：</span>宽度对比（384px vs 448px）、顶部关闭按钮、以及服务配置区块的视觉层级。可直接在两版输入框打字或切开关测试。'
+              beforeEls.callout.innerHTML =
+                '<strong>当前现状：</strong>384px 偏窄；隐藏关闭按钮却允许点击遮罩直接关闭；输入框按 <code>mode: change</code> 随时报错。'
+              afterEls.callout.innerHTML =
+                '<strong>优化方案：</strong>448px 更适合命令录入；保留右上角关闭按钮并防误触；<code>Select</code> 展示目录名 + 缩写路径；保留 <code>⌘↵</code> 快捷提交。'
+              break
+
+            case 'port-typing':
+              beforeState.name = '启动前端开发服'
+              beforeState.command = 'pnpm --filter web dev --host'
+              beforeState.serviceMode = 'service'
+              beforeState.port = '30'
+              beforeState.touched.port = true
+              beforeState.validatedOnChangeOrSubmit = true
+
+              afterState.name = '启动前端开发服'
+              afterState.command = 'pnpm --filter web dev --host'
+              afterState.serviceMode = 'service'
+              afterState.portMode = 'fixed'
+              afterState.port = '30'
+
+              simTypingBtn.style.display = 'inline-flex'
+              scenarioExp.innerHTML =
+                '<span class="scenario-note-highlight">观察重点：</span>用户正要输入端口 <code>3000</code>（刚敲完 <code>30</code>）。点击右侧「播放逐字输入 3000 对比」体验实时校验差异！'
+              beforeEls.callout.innerHTML =
+                '<strong>当前痛点：</strong>刚敲到 <code>30</code> 就整行标红弹出长报错；若想用自动端口敲 <code>a → au → aut</code> 同样连闪 3 次红错；粘贴 <code>" 65535"</code> 会被 <code>maxLength=5</code> 静默截成 <code>6553</code>。'
+              afterEls.callout.innerHTML =
+                '<strong>优化效果：</strong>「不分配 / 自动分配 / 指定端口」3 态直接点选，彻底消灭 <code>auto</code> 拼写错与留空歧义；输入 <code>3000</code> 过程中不提前打断，失焦若仍非法（如 <code>80</code>）再精准报错。'
+              break
+
+            case 'empty-submit':
+              beforeState.touched = { name: true, command: true, projectPath: true, port: true }
+              beforeState.validatedOnChangeOrSubmit = true
+              afterState.submitted = true
+
+              scenarioExp.innerHTML =
+                '<span class="scenario-note-highlight">观察重点：</span>空表单直接点「创建」后，点击两版各自的「创建」按钮对比焦点归属与报错层次。'
+              beforeEls.callout.innerHTML =
+                '<strong>当前痛点：</strong>提交失败后键盘焦点停留在「创建」按钮上，若表单已滚动，用户看不到顶部错误；空值失焦不触发校验。'
+              afterEls.callout.innerHTML =
+                '<strong>优化效果：</strong>点击「创建」立刻自动聚焦并滚动到首个错误输入框（名称），且区分空值与纯空白字符。'
+              break
+
+            case 'overflow-script': {
+              const longName =
+                'Start Local Fullstack Dev Environment + Sync Env + Prisma Migrate + Mock Gateway Watcher (v2)'
+              const longScript = Array.from(
+                { length: 22 },
+                (_, i) =>
+                  `echo "[step ${String(i + 1).padStart(2, '0')}] syncing workspace service-${i + 1}" && pnpm --filter @cota/svc-${i + 1} dev`,
+              ).join('\n')
+
+              beforeState.name = longName.slice(0, 80) // 模拟 HTML maxLength=80 静默截断
+              beforeState.command = longScript
+              afterState.name = longName
+              afterState.command = longScript
+              afterState.blurred.name = true
+
+              scenarioExp.innerHTML = `<span class="scenario-note-highlight">观察重点：</span>粘贴 ${longName.length} 字符名称与 22 行脚本时，对比静默丢字 vs 明确字数报错，以及弹窗高度是否失控！`
+              beforeEls.callout.innerHTML =
+                '<strong>当前痛点：</strong>名称末尾被 <code>maxLength=80</code> 悄悄吞掉却无任何提示；<code>Textarea</code> 无 <code>max-h</code> 限制，直接把弹窗撑到超过一屏！'
+              afterEls.callout.innerHTML = `<strong>优化效果：</strong>保留用户粘贴内容并浮现 <code>${longName.length} / 80</code> 红色计数与明确报错；命令框锁定 <code>max-h-40</code> 内部滚动，底部按钮始终触手可及。`
+              break
+            }
+
+            case 'ansi-control':
+              beforeState.name = '查看构建日志'
+              beforeState.command = '\x1b[32mpnpm build\x1b[0m && echo done'
+              beforeState.touched.command = true
+              beforeState.validatedOnChangeOrSubmit = true
+
+              afterState.name = '查看构建日志'
+              afterState.command = '\x1b[32mpnpm build\x1b[0m && echo done'
+              afterState.blurred.command = true
+
+              scenarioExp.innerHTML =
+                '<span class="scenario-note-highlight">观察重点：</span>从终端复制命令常夹带 ANSI 颜色转义码。试着点击右版错误行里的「移除控制字符」按钮！'
+              beforeEls.callout.innerHTML =
+                '<strong>当前痛点：</strong>仅提示「命令不能包含控制字符。」，用户看到输入框文本似乎正常，无从定位不可见转义符。'
+              afterEls.callout.innerHTML =
+                '<strong>优化效果：</strong>精准告知存在终端转义符，并提供行内「移除控制字符」一键修复操作。'
+              break
+
+            case 'missing-project':
+              beforeState.mode = 'edit'
+              beforeState.name = '启动后端 API'
+              beforeState.command = 'pnpm dev:api'
+              beforeState.scope = 'project'
+              beforeState.projectPath = '/Users/dev/archive/legacy-api'
+              beforeState.alertError = '所选项目已被移除，请重新选择。'
+
+              afterState.mode = 'edit'
+              afterState.name = '启动后端 API'
+              afterState.command = 'pnpm dev:api'
+              afterState.scope = 'project'
+              afterState.projectPath = '/Users/dev/archive/legacy-api'
+              afterState.missingProjectName = 'legacy-api'
+
+              scenarioExp.innerHTML =
+                '<span class="scenario-note-highlight">观察重点：</span>编辑指向已移除项目的命令，并点开两版「项目下拉」查看两个同名 <code>api</code> 目录如何区分！'
+              beforeEls.callout.innerHTML =
+                '<strong>当前痛点：</strong>打开时 <code>Select</code> 假装合法（无红框），提交才在底部报错；点开下拉会看到两个一模一样的 <code>api</code>；且重新选完项目后底部红色 Alert 仍滞留！'
+              afterEls.callout.innerHTML =
+                '<strong>优化效果：</strong>打开即在 <code>FieldSet</code> + <code>Select</code> 行内标红指明「legacy-api 已移除」；下拉同时展示缩写路径 <code>~/work/api</code> 与 <code>~/personal/api</code>。'
+              break
+
+            case 'no-projects':
+              beforeState.projects = []
+              beforeState.scope = 'project'
+              beforeState.projectPath = ''
+              beforeState.simulateNullCrash = true
+
+              afterState.projects = []
+              afterState.scope = 'global'
+              afterState.projectPath = ''
+
+              scenarioExp.innerHTML =
+                '<span class="scenario-note-highlight">观察重点：</span>工作区有 0 个项目时，左版演示 <code>SelectValue</code> 遇到 <code>value=null</code> 的真实崩溃路径；右版默认安全落到全局并禁用指定项目。'
+              beforeEls.callout.innerHTML =
+                '<strong>P0 崩溃复现：</strong>一旦 <code>scope="project"</code> 且 <code>projectPath=""</code>，Base UI <code>SelectValue</code> 将 <code>null</code> 传入 render 函数导致 <code>null.split()</code> 崩溃白屏。'
+              afterEls.callout.innerHTML =
+                '<strong>优化效果：</strong>自动回落「全局」，禁用「指定项目」并附 tooltip 提示；即使编辑旧项目命令也能安全渲染空态下拉与行内引导，永不崩溃。'
+              break
+
+            case 'submit-error':
+              beforeState.name = '运行全量单测'
+              beforeState.command = 'pnpm test:unit'
+              beforeState.submitting = true
+              beforeState.alertError =
+                'Error: EACCES: permission denied, open "/Users/dev/Library/Application Support/Cota/preferences.json"（快捷命令最多配置 50 项）'
+
+              afterState.name = '运行全量单测'
+              afterState.command = 'pnpm test:unit'
+              afterState.submitting = true
+              afterState.alertTitle = '无法保存快捷命令'
+              afterState.alertError =
+                'EACCES: permission denied, open "/Users/dev/Library/Application Support/Cota/preferences.json"（或已达 50 条命令上限）'
+
+              scenarioExp.innerHTML =
+                '<span class="scenario-note-highlight">观察重点：</span>对比提交态禁用样式（Label 置灰 + Spinner）及长路径错误 Alert 的排版与可读性。'
+              beforeEls.callout.innerHTML =
+                '<strong>当前痛点：</strong>本地 <code>field.tsx</code> 忽略了 <code>data-disabled</code>（标签未置灰）；按钮缺少 <code>Spinner</code>；底部 Alert 缺图标、标题与 <code>wrap-anywhere</code>。'
+              afterEls.callout.innerHTML =
+                '<strong>优化效果：</strong><code>Field[data-disabled]</code> 联动标签置灰、按钮带标准 <code>Spinner</code>、Alert 带 <code>CircleAlert</code> + 标题 + 长路径安全折行，任意编辑后自动清除旧报错。'
+              break
+          }
+
+          renderBefore()
+          renderAfter()
+        }
+
+        simTypingBtn.addEventListener('click', () => {
+          stopTypingSimulation()
+          const seq = ['3', '30', '300', '3000']
+          let idx = 0
+          beforeState.port = ''
+          beforeState.touched.port = true
+          beforeState.validatedOnChangeOrSubmit = true
+          afterState.port = ''
+          afterState.blurred.port = false
+          afterState.submitted = false
+          renderBefore()
+          renderAfter()
+
+          typingTimer = setInterval(() => {
+            if (idx >= seq.length) {
+              stopTypingSimulation()
+              return
+            }
+            const nextVal = seq[idx++]
+            beforeState.port = nextVal
+            afterState.port = nextVal
+            renderBefore()
+            renderAfter()
+          }, 550)
+        })
+
+        scenarioBtns.forEach((btn) => {
+          btn.addEventListener('click', () => applyScenario(btn.dataset.scenario))
+        })
+
+        function escapeHtml(str) {
+          return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+        }
+
+        // Initial render
+        applyScenario('default')
+      })()
+    </script>
+  </body>
+</html>

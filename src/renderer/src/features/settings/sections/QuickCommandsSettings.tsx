@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, Pencil, Play, Plus, Server, Terminal, Trash2 } from 'lucide-react'
+import { Check, Copy, Pencil, Play, Plus, Terminal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { QuickCommand } from '../../../../../shared/contracts'
 import { cn } from '@/lib/utils'
@@ -138,7 +138,7 @@ export function QuickCommandsSettings() {
             快捷命令
           </h1>
           <p className="quick-commands-settings-subtitle text-xs text-muted-foreground">
-            管理工作区常用脚本与长驻服务，支持从顶栏一键启动。
+            管理可从工作区顶栏运行的快捷命令。
           </p>
         </div>
         {commands.length > 0 && (
@@ -159,7 +159,7 @@ export function QuickCommandsSettings() {
             <EmptyHeader className="quick-commands-empty-header">
               <EmptyTitle className="quick-commands-empty-title">尚未保存快捷命令</EmptyTitle>
               <EmptyDescription className="quick-commands-empty-description">
-                添加常用脚本或服务，从顶栏一键启动。
+                添加常用命令，从工作区顶栏运行。
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent className="quick-commands-empty-actions">
@@ -216,19 +216,10 @@ export function QuickCommandsSettings() {
                         <div className="quick-commands-list-row group/row flex items-center justify-between gap-4 px-4 py-2.5 transition-colors hover:bg-muted/30">
                           <div className="quick-commands-list-main flex min-w-0 flex-1 items-center gap-3">
                             <span
-                              className={cn(
-                                'quick-commands-list-mode-icon flex size-7 shrink-0 items-center justify-center rounded-md bg-muted',
-                                entry.mode === 'service'
-                                  ? 'text-foreground'
-                                  : 'text-muted-foreground',
-                              )}
+                              className="quick-commands-list-icon flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
                               aria-hidden="true"
                             >
-                              {entry.mode === 'service' ? (
-                                <Server className="size-3.5" />
-                              ) : (
-                                <Play className="size-3.5" />
-                              )}
+                              <Play className="size-3.5" />
                             </span>
                             <div className="quick-commands-list-content flex min-w-0 flex-1 flex-col gap-0.5">
                               <div className="quick-commands-list-heading flex min-w-0 flex-wrap items-center gap-2">
@@ -238,17 +229,6 @@ export function QuickCommandsSettings() {
                                 >
                                   {entry.name}
                                 </span>
-                                {entry.mode === 'service' && (
-                                  <Badge
-                                    className="quick-commands-list-service tabular-nums"
-                                    variant="secondary"
-                                  >
-                                    服务
-                                    {entry.port === undefined
-                                      ? ''
-                                      : ` · ${entry.port === 'auto' ? '自动端口' : entry.port}`}
-                                  </Badge>
-                                )}
                                 {group.showProjectBadge && entry.scope.type === 'project' && (
                                   <Badge
                                     className="quick-commands-list-project max-w-full"

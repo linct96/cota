@@ -31,7 +31,7 @@ export function ExitOverlay() {
             </output>
             {progress?.keepSessions && (
               <span className="app-exit-session-hint">
-                终端、Agent 和服务继续运行，下次打开自动连接。
+                终端和 Agent 继续运行，下次打开自动连接。
               </span>
             )}
           </DialogDescription>

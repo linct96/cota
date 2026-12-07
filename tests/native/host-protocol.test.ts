@@ -99,8 +99,8 @@ let server: Awaited<ReturnType<typeof startHost>>
 const clients: HostClient[] = []
 const token = randomBytes(32).toString('hex')
 const exec = promisify(execFile)
-const { shellPath, scrollback, quickCommands } = DEFAULT_CONFIG.preferences
-const settings = { shellPath, scrollback, quickCommands }
+const { shellPath, scrollback } = DEFAULT_CONFIG.preferences
+const settings = { shellPath, scrollback }
 async function client(secret = token, version = HOST_PROTOCOL, send = vi.fn(), agents = vi.fn()) {
   const socket = connect(hostEndpoint(directory, 'host'))
   await once(socket, 'connect')
@@ -268,20 +268,6 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
       { ...settings, shellPath: 'relative' },
       { ...settings, scrollback: 999 },
       { ...settings, scrollback: 20001 },
-      { ...settings, quickCommands: undefined },
-      {
-        ...settings,
-        quickCommands: [
-          {
-            id: 'dev',
-            name: 'Dev',
-            command: 'echo ready',
-            scope: { type: 'global' },
-            mode: 'service',
-            port: 0,
-          },
-        ],
-      },
     ]
     for (const value of invalid)
       await expect(
@@ -289,7 +275,7 @@ describe.skipIf(!gitAvailable)('local terminal Host (requires Git)', () => {
       ).rejects.toThrow()
     expect(mocks.spawn).not.toHaveBeenCalled()
     expect(await connection.request('list', [])).toEqual([])
-    const unrelated = { ...settings, theme: 'invalid' }
+    const unrelated = { ...settings, theme: 'invalid', quickCommands: [] as [] }
     await connection.request('create', [options, unrelated])
     expect(mocks.spawn).toHaveBeenCalledOnce()
   })

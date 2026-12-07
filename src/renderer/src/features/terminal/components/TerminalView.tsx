@@ -324,7 +324,6 @@ export function TerminalView({
               id,
               projectPath,
               workspaceId,
-              service: useWorkspace.getState().tabs.find((item) => item.id === id)?.service,
               startupCommand: useWorkspace.getState().tabs.find((item) => item.id === id)
                 ?.startupCommand,
               ...(kind === 'agent'
@@ -378,7 +377,6 @@ export function TerminalView({
         useWorkspace.getState().updateTab(id, {
           status: attached.exited ? 'exited' : 'running',
           startupCommand: undefined,
-          service: attached.service,
           shellActivity: attached.shellActivity,
           exitCode: attached.exitCode,
           agent: attached.agent,
@@ -539,20 +537,6 @@ export function TerminalView({
 
   const reopenTerminal = () => {
     const state = useWorkspace.getState()
-    if (tab.service?.commandId) {
-      const hasCommand = state.preferences.quickCommands.some(
-        (command) => command.id === tab.service?.commandId,
-      )
-      if (hasCommand) {
-        try {
-          state.runQuickCommand(tab.service.commandId, tab.workspaceId)
-          return
-        } catch (cause) {
-          console.error(cause)
-          return
-        }
-      }
-    }
     state.newTerminal(tab.kind === 'agent' ? tab.provider : undefined, tab.workspaceId)
   }
 
@@ -597,7 +581,6 @@ export function TerminalView({
       {status === 'exited' && !tab.closingStatus && (
         <TerminalExitedFooter
           exitCode={tab.exitCode}
-          reopenLabel={tab.service ? '重新启动' : '新建终端'}
           canReopen={canOpenAnotherTerminal}
           canClose={!removingWorkspace}
           onReopen={reopenTerminal}

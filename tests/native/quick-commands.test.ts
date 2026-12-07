@@ -200,43 +200,6 @@ process.on('SIGTERM', () => { child.kill(); process.exit(1) })
     },
   )
 
-  it.for([
-    { name: 'bash', fails: false },
-    { name: 'bash', fails: true },
-    { name: 'zsh', fails: false },
-    { name: 'zsh', fails: true },
-    { name: 'fish', fails: false },
-    { name: 'fish', fails: true },
-  ] as const)(
-    'runs one $name service command and preserves exit status when fails=$fails',
-    async ({ name, fails }, { skip }) => {
-      const shell = await installedShell(name)
-      if (!shell) return skip(`${name} is not installed`)
-      await configureShell()
-      const env = shellEnvironment()
-      await prepareAgentShell(`/bin/${name}`, env, join(root, 'runtime'), command)
-      const run = await realExecFile()
-      const serviceEnv = { ...env, ZDOTDIR: root, COTA_SERVICE: '1', PORT: '32123' }
-      const serviceArgs = await prepareAgentShell(
-        `/bin/${name}`,
-        serviceEnv,
-        join(root, 'runtime'),
-        `printf COTA_SERVICE_ONCE${fails ? '; false' : ''}`,
-      )
-      const result = await run(shell, [...serviceArgs!, '-c', 'printf SHOULD_NOT_RUN'], {
-        env: serviceEnv,
-        cwd: root,
-        timeout: 5000,
-      }).then(
-        (value) => ({ ...value, code: 0 }),
-        (error) => error,
-      )
-      expect(result.code).toBe(fails ? 1 : 0)
-      expect(result.stdout).not.toContain('SHOULD_NOT_RUN')
-      expect(result.stdout.split('COTA_SERVICE_ONCE').length - 1).toBe(2)
-    },
-  )
-
   it('rejects quick commands for an unsupported Shell', async () => {
     await expect(
       prepareAgentShell('/bin/sh', { HOME: root }, join(root, 'runtime'), command),
@@ -246,20 +209,19 @@ process.on('SIGTERM', () => { child.kill(); process.exit(1) })
 
 describe.runIf(isWindows)('Real PowerShell quick command startup', () => {
   it.each([0, 7])(
-    'runs once and preserves native exit status %i',
+    'runs once and lets the command explicitly exit with native status %i',
     async (code) => {
       const shell = await resolveShell({ shellPath: null })
       const env = {
         ...nativeShellEnvironment(),
         CODEX_HOME: join(root, '.codex'),
-        COTA_SERVICE: '1',
       }
       const node = process.execPath.replaceAll("'", "''")
       const args = await prepareAgentShell(
         shell,
         env,
         join(root, 'runtime'),
-        `if (Test-Path Env:COTA_STARTUP_COMMAND) { exit 99 }; Add-Content -LiteralPath 'startup output' -Value 'ready'; & '${node}' -e 'process.exit(${code})'`,
+        `if (Test-Path Env:COTA_STARTUP_COMMAND) { exit 99 }; Add-Content -LiteralPath 'startup output' -Value 'ready'; & '${node}' -e 'process.exit(${code})'; exit $LASTEXITCODE`,
       )
       expect(args).toBeDefined()
       const run = await realExecFile()

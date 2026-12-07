@@ -90,7 +90,7 @@ export const SETTING_GROUPS: SettingGroup[] = [
         id: 'quick-commands',
         label: '快捷命令',
         icon: Play,
-        keywords: '命令 脚本 服务 端口 自动端口 quick command service port',
+        keywords: '命令 脚本 quick command',
       },
       {
         id: 'shortcuts',

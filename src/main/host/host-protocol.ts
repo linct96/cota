@@ -19,10 +19,9 @@ export const HOST_PROTOCOL = 1
 export type HostHello = { buildId?: string; capabilities?: string[] }
 export const HOST_BUILD_ID = /^[a-f0-9]{64}$/
 
-export type HostTerminalPreferences = Pick<
-  Preferences,
-  'shellPath' | 'scrollback' | 'quickCommands'
->
+export type HostTerminalPreferences = Pick<Preferences, 'shellPath' | 'scrollback'> & {
+  quickCommands?: []
+}
 export type ResolvedTerminalCreate = CreateTerminal &
   TerminalBinding & { agentCliCache?: HostAgentCliCache }
 export interface ResolvedTerminalAttach extends AttachTerminal, TerminalBinding {}
@@ -42,7 +41,6 @@ export interface HostMethods {
   readAgent: { args: [string, string, number]; value: void }
   acknowledge: { args: [string, string, number]; value: void }
   close: { args: [string]; value: void }
-  stopService: { args: [string]; value: void }
   needsCloseConfirmation: { args: [string]; value: boolean }
   closeProject: { args: [string]; value: void }
   closeWorkspace: { args: [WorkspaceTarget]; value: void }
