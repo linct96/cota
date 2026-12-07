@@ -42,7 +42,8 @@ const dragOptions: DragDropManagerInput = {
     }),
     KeyboardSensor.configure({
       keyboardCodes: { ...KeyboardSensor.defaults.keyboardCodes, start: ['Space'] },
-      preventActivation: (event, source) => !event.shiftKey || event.target !== source.element,
+      preventActivation: (event, source) =>
+        !event.shiftKey || event.target !== (source.handle ?? source.element),
     }),
   ],
   plugins: (defaults) => [
@@ -138,7 +139,8 @@ export function TerminalTabList({
             event.preventDefault()
             next.click()
             next.focus()
-            next.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+            const tab = next.closest('.workspace-tab') ?? next
+            tab.scrollIntoView({ block: 'nearest', inline: 'nearest' })
           }}
         >
           {children}

@@ -47,7 +47,8 @@ test('工作区切换保留独立终端与活动标签', async ({ desktop }) => 
   const firstName = await first.getAttribute('aria-label')
   await desktop.terminalCommand('export E2E_WORKSPACE=first; printf "COTA_%s\\n" FIRST')
   await expect(page.locator('.terminal-view:visible .xterm-rows')).toContainText('COTA_FIRST')
-  const firstTab = await page.locator('.terminal-tab[aria-selected="true"]').getAttribute('id')
+  const activeTab = page.locator('.terminal-tab').getByRole('tab', { selected: true })
+  const firstTab = await activeTab.getAttribute('id')
 
   await page.getByRole('button', { name: 'sample-project 更多操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '新建工作区', exact: true }).click()
@@ -60,14 +61,14 @@ test('工作区切换保留独立终端与活动标签', async ({ desktop }) => 
   await expect(page.locator('.terminal-view:visible .xterm-rows')).toContainText(
     'COTA_SECOND_unset',
   )
-  const secondTab = await page.locator('.terminal-tab[aria-selected="true"]').getAttribute('id')
+  const secondTab = await activeTab.getAttribute('id')
   expect(secondTab).not.toBe(firstTab)
 
   // The accessible label changes with terminal state; retain the workspace's name prefix.
   await project
     .getByRole('button', { name: firstName!.split('，')[0] + '，', exact: false })
     .click()
-  await expect(page.locator('.terminal-tab[aria-selected="true"]')).toHaveAttribute('id', firstTab!)
+  await expect(activeTab).toHaveAttribute('id', firstTab!)
   await desktop.terminalCommand('printf "COTA_%s_%s\\n" BACK "$E2E_WORKSPACE"')
   await expect(page.locator('.terminal-view:visible .xterm-rows')).toContainText('COTA_BACK_first')
   await expect(page.locator('.terminal-view:visible .xterm-rows')).not.toContainText(
@@ -190,17 +191,15 @@ test('Renderer 重载后恢复同一终端和 Shell，不重复创建', async ({
   await expect(desktop.page.locator('.terminal-view:visible .xterm-rows')).toContainText(
     'COTA_BEFORE_RELOAD',
   )
-  const tabId = await desktop.page.locator('.terminal-tab[aria-selected="true"]').getAttribute('id')
+  const activeTab = desktop.page.locator('.terminal-tab').getByRole('tab', { selected: true })
+  const tabId = await activeTab.getAttribute('id')
   await expect
     .poll(async () =>
       (await desktop.workspaceState()).layout?.tabs.map((tab) => `terminal-tab-${tab.id}`),
     )
     .toContain(tabId)
   await desktop.page.reload()
-  await expect(desktop.page.locator('.terminal-tab[aria-selected="true"]')).toHaveAttribute(
-    'id',
-    tabId!,
-  )
+  await expect(activeTab).toHaveAttribute('id', tabId!)
   await expect(desktop.page.locator('.terminal-view:visible .xterm-rows')).toContainText(
     'COTA_BEFORE_RELOAD',
   )

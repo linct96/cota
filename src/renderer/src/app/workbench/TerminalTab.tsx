@@ -14,7 +14,7 @@ export interface TerminalTabProps {
   active: boolean
   closeDisabled?: boolean
   onSelect: () => void
-  onClose: () => void
+  onClose: () => void | Promise<void>
   className?: string
 }
 
@@ -30,7 +30,7 @@ export function TerminalTab({
 }: TerminalTabProps) {
   const path = tab.cwd || tab.projectPath
   const title = compactPath(path)
-  const { ref } = useSortable({
+  const { ref, handleRef } = useSortable({
     id: tab.id,
     index,
     group: tab.workspaceId,
@@ -44,6 +44,7 @@ export function TerminalTab({
   return (
     <WorkspaceTab
       ref={ref}
+      triggerRef={handleRef}
       aria-roledescription="可排序终端标签"
       id={`terminal-tab-${tab.id}`}
       aria-controls={`terminal-panel-${tab.id}`}

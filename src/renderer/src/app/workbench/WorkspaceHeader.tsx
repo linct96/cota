@@ -116,7 +116,7 @@ export function WorkspaceHeader({ view }: { view: WorkspaceView }) {
                         onSelect={() =>
                           state.selectWorkspaceTab(tab.workspaceId, `terminal:${tab.id}`)
                         }
-                        onClose={() => void state.closeTab(tab.id)}
+                        onClose={() => state.closeTab(tab.id)}
                       />
                     )
                   if (key === 'changes')

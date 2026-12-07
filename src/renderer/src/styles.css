@@ -276,7 +276,8 @@ body:has(
   --terminal-tab-background: color-mix(in oklab, var(--foreground) 6%, var(--background));
   background-color: var(--terminal-tab-hover);
 }
-.workspace-tab[aria-selected='true'] {
+.workspace-tab[aria-selected='true'],
+.workspace-tab:has(> [aria-selected='true']) {
   --terminal-tab-background: var(--background);
   background-color: var(--background);
   color: var(--foreground);

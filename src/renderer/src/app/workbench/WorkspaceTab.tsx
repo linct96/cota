@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, ComponentProps, ReactNode } from 'react'
+import type { CSSProperties, ComponentProps, MouseEvent, ReactNode, Ref } from 'react'
+import { useDragDropManager } from '@dnd-kit/react'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -10,8 +11,9 @@ interface WorkspaceTabProps extends ComponentProps<'div'> {
   width?: CSSProperties['width']
   closeDisabled?: boolean
   closeLabel?: string
+  triggerRef?: Ref<HTMLDivElement>
   onSelect: () => void
-  onClose: () => void
+  onClose: () => void | Promise<void>
 }
 
 export function WorkspaceTab({
@@ -23,10 +25,13 @@ export function WorkspaceTab({
   closeLabel = `关闭 ${label}`,
   onSelect,
   onClose,
+  ref,
+  triggerRef,
   className,
   style,
   ...props
 }: WorkspaceTabProps) {
+  const dragManager = useDragDropManager()
   const titleRef = useRef<HTMLSpanElement>(null)
   const iconRef = useRef<HTMLSpanElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -39,7 +44,7 @@ export function WorkspaceTab({
     const title = titleRef.current
     const iconElement = iconRef.current
     const close = closeRef.current
-    const tab = title?.parentElement
+    const tab = title?.closest<HTMLElement>('.workspace-tab')
     if (typeof width === 'number' || !title || !iconElement || !close || !tab) return
 
     let frame = 0
@@ -79,50 +84,90 @@ export function WorkspaceTab({
     }
   }, [label, width])
 
+  async function closeFromKeyboard(tab: HTMLDivElement) {
+    const list = tab.closest<HTMLElement>('.terminal-tab-list')
+    if (!list) return
+    // Keep focus in the tab strip while terminal confirmation and teardown run.
+    list.focus({ preventScroll: true })
+    try {
+      await onClose()
+    } finally {
+      requestAnimationFrame(() => {
+        if (
+          document.activeElement !== list &&
+          (list.isConnected || document.activeElement !== document.body)
+        )
+          return
+        const next =
+          document.getElementById(tab.id) ||
+          list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ||
+          document.getElementById('right-panel-toggle')
+        next?.focus()
+      })
+    }
+  }
+
+  function closeWithMiddleClick(event: MouseEvent) {
+    if (event.button !== 1 || closeDisabled) return
+    event.preventDefault()
+    void onClose()
+  }
+
   return (
     <div
-      {...props}
-      role="tab"
-      aria-selected={active}
+      ref={ref}
       data-width-range={tabWidth <= 80 ? 'short' : tabWidth <= 128 ? 'medium' : 'wide'}
-      tabIndex={active ? 0 : -1}
-      onClick={(event) => {
-        if (!event.defaultPrevented) onSelect()
-      }}
-      onAuxClick={(event) => {
-        if (event.button === 1 && !closeDisabled) {
-          event.preventDefault()
-          onClose()
-        }
-      }}
-      onKeyDown={(event) => {
-        if (
-          !event.defaultPrevented &&
-          event.target === event.currentTarget &&
-          (event.key === 'Enter' || (event.key === ' ' && !event.shiftKey))
-        ) {
-          event.preventDefault()
-          onSelect()
-        }
-      }}
       className={cn(
-        'workspace-tab group/workspace-tab relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs/relaxed font-medium transition-colors select-none outline-none motion-reduce:transition-none',
-        'focus-visible:ring-2 focus-visible:ring-ring/30',
+        'workspace-tab group/workspace-tab relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs/relaxed font-medium transition-colors select-none motion-reduce:transition-none',
+        'has-[.workspace-tab-trigger:focus-visible]:ring-2 has-[.workspace-tab-trigger:focus-visible]:ring-ring/30',
         width === undefined ? 'w-auto max-w-40' : 'max-w-none',
         active && 'shadow-xs',
         className,
       )}
       style={{ width, ...style }}
     >
-      <span ref={iconRef} className="workspace-tab-icon inline-flex shrink-0">
-        {icon}
-      </span>
-      <span ref={titleRef} className="workspace-tab-title min-w-0 flex-1 truncate">
-        {label}
-      </span>
+      <div
+        {...props}
+        ref={triggerRef}
+        role="tab"
+        aria-selected={active}
+        aria-keyshortcuts={closeDisabled ? undefined : 'Delete'}
+        tabIndex={active ? 0 : -1}
+        className="workspace-tab-trigger inline-flex h-full min-w-0 flex-1 items-center gap-1.5 outline-none before:absolute before:inset-0"
+        onClick={(event) => {
+          if (!event.defaultPrevented) onSelect()
+        }}
+        onAuxClick={closeWithMiddleClick}
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || event.target !== event.currentTarget) return
+          if (
+            event.key === 'Delete' &&
+            !closeDisabled &&
+            !event.repeat &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey &&
+            (!dragManager || dragManager.dragOperation.status.idle)
+          ) {
+            event.preventDefault()
+            void closeFromKeyboard(event.currentTarget)
+          } else if (event.key === 'Enter' || (event.key === ' ' && !event.shiftKey)) {
+            event.preventDefault()
+            onSelect()
+          }
+        }}
+      >
+        <span ref={iconRef} className="workspace-tab-icon inline-flex shrink-0">
+          {icon}
+        </span>
+        <span ref={titleRef} className="workspace-tab-title min-w-0 flex-1 truncate">
+          {label}
+        </span>
+      </div>
       <span
         className={cn(
-          'workspace-tab-actions pointer-events-none flex items-center justify-end opacity-0 transition-opacity group-focus-visible/workspace-tab:opacity-100 group-hover/workspace-tab:opacity-100 has-focus-visible:opacity-100 motion-reduce:transition-none',
+          'workspace-tab-actions pointer-events-none flex items-center justify-end opacity-0 transition-opacity group-has-focus-visible/workspace-tab:opacity-100 group-hover/workspace-tab:opacity-100 motion-reduce:transition-none',
           overlayClose
             ? 'workspace-tab-actions-overlay absolute inset-y-0 right-0 w-12 max-w-[calc(100%-1.5rem)] rounded-r-md pr-2.5'
             : 'relative size-4 shrink-0',
@@ -134,11 +179,9 @@ export function WorkspaceTab({
           tabIndex={-1}
           aria-label={closeLabel}
           disabled={closeDisabled}
-          onClick={(event) => {
-            event.stopPropagation()
-            onClose()
-          }}
-          className="workspace-tab-close-button pointer-events-none relative inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground/80 transition-colors group-focus-visible/workspace-tab:pointer-events-auto group-hover/workspace-tab:pointer-events-auto focus-visible:pointer-events-auto hover:bg-foreground/10 hover:text-foreground active:scale-90 focus-visible:outline-none disabled:pointer-events-none [&:disabled>svg]:opacity-30"
+          onClick={() => void onClose()}
+          onAuxClick={closeWithMiddleClick}
+          className="workspace-tab-close-button pointer-events-none relative inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground/80 transition-colors outline-none group-has-focus-visible/workspace-tab:pointer-events-auto group-hover/workspace-tab:pointer-events-auto hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 active:scale-90 disabled:pointer-events-none [&:disabled>svg]:opacity-30"
         >
           <X className="workspace-tab-close-icon size-3" />
         </button>

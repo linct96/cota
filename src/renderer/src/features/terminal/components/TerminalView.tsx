@@ -512,8 +512,9 @@ export function TerminalView({
       const current = instance.current
       if (!current || !host.current?.clientWidth) return
       const fitted = current.fit.fit()
-      // Preserve keyboard tab navigation without blocking pointer selection.
-      if (!document.activeElement?.matches('[role="tab"]:focus-visible')) current.terminal.focus()
+      // Preserve keyboard navigation and async tab closure without blocking pointer selection.
+      if (!document.activeElement?.matches('[role="tab"]:focus-visible, .terminal-tab-list'))
+        current.terminal.focus()
       if (
         fitted &&
         !current.terminal.options.disableStdin &&
