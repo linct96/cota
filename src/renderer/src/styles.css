@@ -214,6 +214,16 @@ body,
 .app-error-message {
   color: var(--text-normal);
 }
+.terminal-empty-media[data-tone='destructive'] {
+  background-color: color-mix(in oklab, var(--destructive) 10%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--destructive) 24%, var(--border));
+  color: var(--destructive);
+}
+.terminal-empty-media[data-tone='warning'] {
+  background-color: color-mix(in oklab, var(--warning) 10%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--warning) 28%, var(--border));
+  color: var(--warning);
+}
 .settings-detail-container
   :where([data-slot='field'].flex-row, .open-with-item, .quick-commands-list-row)
   > :first-child {

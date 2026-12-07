@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
-import { Check, ChevronDown, Copy, Pencil, Play, Plus, Settings2, Trash2 } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Copy,
+  Pencil,
+  Play,
+  Plus,
+  Settings2,
+  Trash2,
+} from 'lucide-react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import type { ProjectWorkspace, QuickCommand } from '../../../../../shared/contracts'
 import { MAX_TERMINALS } from '../../../../../shared/contracts'
 import { useWorkspace } from '@/state/workspace'
@@ -32,14 +43,16 @@ export function QuickCommandsButton({ workspace }: { workspace: ProjectWorkspace
   const commands = useWorkspace((state) => state.preferences.quickCommands)
   const recentId = useWorkspace((state) => state.recentQuickCommands[workspace.id])
   const atTerminalLimit = useWorkspace((state) => state.tabs.length >= MAX_TERMINALS)
-  const unavailable = useWorkspace(
-    (state) =>
-      !!state.removingWorkspace ||
-      state.creatingWorktree ||
-      (workspace.kind === 'git-worktree' &&
-        state.worktreeScans[workspace.projectPath]?.entries.find(
+  const worktreeEntry = useWorkspace((state) =>
+    workspace.kind === 'git-worktree'
+      ? state.worktreeScans[workspace.projectPath]?.entries.find(
           (entry) => entry.record.id === workspace.worktreeId,
-        )?.status !== 'ready'),
+        )
+      : undefined,
+  )
+  const worktreeUnavailable = workspace.kind === 'git-worktree' && worktreeEntry?.status !== 'ready'
+  const unavailable = useWorkspace(
+    (state) => !!state.removingWorkspace || state.creatingWorktree || worktreeUnavailable,
   )
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -119,9 +132,11 @@ export function QuickCommandsButton({ workspace }: { workspace: ProjectWorkspace
           className="quick-commands-run"
           disabled={recent ? cannotRun : unavailable || commands.length >= 50}
           title={
-            recent && cannotRun
-              ? '工作区不可用、正在关闭或终端数量已达上限'
-              : recent?.command || '新增快捷命令'
+            worktreeUnavailable
+              ? worktreeEntry?.error || 'Worktree 不可用，无法运行快捷命令'
+              : recent && cannotRun
+                ? '工作区不可用、正在关闭或终端数量已达上限'
+                : recent?.command || '新增快捷命令'
           }
           aria-label={recent ? `运行 ${recent.name}` : '新增快捷命令'}
           onClick={() => (recent ? run(recent) : setEditor({}))}
@@ -298,9 +313,12 @@ export function QuickCommandsButton({ workspace }: { workspace: ProjectWorkspace
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError && (
-            <p role="alert" className="quick-command-delete-error text-xs text-destructive">
-              {deleteError}
-            </p>
+            <Alert variant="destructive" className="quick-command-delete-error">
+              <CircleAlert className="quick-command-delete-error-icon" aria-hidden="true" />
+              <AlertDescription className="quick-command-delete-error-message wrap-anywhere">
+                {deleteError}
+              </AlertDescription>
+            </Alert>
           )}
           <AlertDialogFooter className="quick-command-delete-footer">
             <AlertDialogCancel className="quick-command-delete-cancel" disabled={deletePending}>

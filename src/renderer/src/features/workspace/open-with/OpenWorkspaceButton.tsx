@@ -28,17 +28,22 @@ export function OpenWorkspaceButton({ workspace }: { workspace: ProjectWorkspace
   const router = useRouter()
   const opener = useWorkspace(preferredWorkspaceOpener)
   const openers = useWorkspace((state) => state.workspaceOpeners)
-  const unavailable = useWorkspace(
-    (state) =>
-      !!state.removingWorkspace ||
-      state.creatingWorktree ||
-      (workspace.kind === 'git-worktree' &&
-        state.worktreeScans[workspace.projectPath]?.entries.find(
+  const worktreeEntry = useWorkspace((state) =>
+    workspace.kind === 'git-worktree'
+      ? state.worktreeScans[workspace.projectPath]?.entries.find(
           (entry) => entry.record.id === workspace.worktreeId,
-        )?.status !== 'ready'),
+        )
+      : undefined,
+  )
+  const worktreeUnavailable = workspace.kind === 'git-worktree' && worktreeEntry?.status !== 'ready'
+  const unavailable = useWorkspace(
+    (state) => !!state.removingWorkspace || state.creatingWorktree || worktreeUnavailable,
   )
   const [pending, setPending] = useState(false)
   const busy = useRef(false)
+  const unavailableReason = worktreeUnavailable
+    ? worktreeEntry?.error || 'Worktree 不可用，暂时无法打开目录'
+    : undefined
   const label = opener
     ? `使用 ${openerDisplayName(opener)} 打开当前工作区`
     : '请先在设置中配置打开方式'
@@ -72,6 +77,7 @@ export function OpenWorkspaceButton({ workspace }: { workspace: ProjectWorkspace
         variant="outline"
         size="sm"
         className="workspace-open-button"
+        title={unavailableReason || label}
         aria-label={label}
         aria-busy={pending}
         disabled={unavailable || !opener || pending}

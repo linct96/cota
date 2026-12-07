@@ -239,24 +239,38 @@ export function WorkspaceHeader({ view }: { view: WorkspaceView }) {
                 })}
               </TerminalTabList>
             )}
-          <Button
-            variant="navigation"
-            size="icon"
-            className="terminal-tab-new-button shrink-0"
-            disabled={
-              !activeWorkspace ||
-              !!state.removingWorkspace ||
-              state.creatingWorktree ||
-              (activeWorkspace.kind === 'git-worktree' &&
-                state.worktreeScans[activeWorkspace.projectPath]?.entries.find(
-                  (entry) => entry.record.id === activeWorkspace.worktreeId,
-                )?.status !== 'ready')
-            }
-            aria-label="新建终端"
-            onClick={() => state.newTerminal()}
-          >
-            <Plus className="terminal-tab-new-icon" />
-          </Button>
+          {(() => {
+            const worktreeEntry =
+              activeWorkspace?.kind === 'git-worktree'
+                ? state.worktreeScans[activeWorkspace.projectPath]?.entries.find(
+                    (entry) => entry.record.id === activeWorkspace.worktreeId,
+                  )
+                : undefined
+            const worktreeUnavailable =
+              activeWorkspace?.kind === 'git-worktree' && worktreeEntry?.status !== 'ready'
+            return (
+              <Button
+                variant="navigation"
+                size="icon"
+                className="terminal-tab-new-button shrink-0"
+                disabled={
+                  !activeWorkspace ||
+                  !!state.removingWorkspace ||
+                  state.creatingWorktree ||
+                  worktreeUnavailable
+                }
+                title={
+                  worktreeUnavailable
+                    ? worktreeEntry?.error || 'Worktree 不可用，无法新建终端'
+                    : '新建终端'
+                }
+                aria-label="新建终端"
+                onClick={() => state.newTerminal()}
+              >
+                <Plus className="terminal-tab-new-icon" />
+              </Button>
+            )
+          })()}
         </>
       )}
       <div className="workspace-header-spacer min-w-0 flex-1" />

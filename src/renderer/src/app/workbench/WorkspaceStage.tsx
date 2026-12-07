@@ -1,5 +1,13 @@
+import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { FolderOpen, Terminal as TerminalIcon } from 'lucide-react'
+import {
+  CircleSlash,
+  FolderOpen,
+  RefreshCw,
+  Terminal as TerminalIcon,
+  TriangleAlert,
+  Unlink,
+} from 'lucide-react'
 import { useWorkspace } from '@/state/workspace'
 import { workspaceWorktree } from '@/state/workspace/selectors'
 import { TerminalWorkspace } from '@/features/terminal/components/TerminalWorkspace'
@@ -7,7 +15,14 @@ import { SourceControlDiff } from '@/features/source-control/components/SourceCo
 import { FilePreview } from '@/features/files/components/FilePreview'
 import { SourceControlChanges } from '@/features/source-control/components/SourceControlChanges'
 import { Button } from '@/components/ui/button'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
 import { cn } from '@/lib/utils'
 import { MAX_TERMINALS } from '../../../../shared/contracts'
 import { formatShortcut, shortcutBinding } from '../../../../shared/shortcuts'
@@ -22,6 +37,8 @@ export function WorkspaceStage({
   secondaryPageOpen: boolean
   activeNavigation: 'home' | 'settings' | 'agents'
 }) {
+  const [rescanning, setRescanning] = useState(false)
+  const [rescanError, setRescanError] = useState<{ workspaceId: string; message: string }>()
   const state = useWorkspace(
     useShallow((currentState) => ({
       selectedProject: currentState.selectedProject,
@@ -29,8 +46,10 @@ export function WorkspaceStage({
       removingWorkspace: currentState.removingWorkspace,
       creatingWorktree: currentState.creatingWorktree,
       removeWorkspace: currentState.removeWorkspace,
+      refreshWorktrees: currentState.refreshWorktrees,
       newTerminal: currentState.newTerminal,
       shortcuts: currentState.preferences.shortcuts,
+      tabCount: currentState.tabs.length,
     })),
   )
   const {
@@ -47,32 +66,91 @@ export function WorkspaceStage({
     showingDiff,
     projects,
   } = view
-  const { terminalWorktreeUnavailable, worktreeTerminalLimitReached, creationScanError } =
-    useWorkspace(
-      useShallow((currentState) => {
-        const worktreeReady =
-          !!activeWorkspace && workspaceWorktree(currentState, activeWorkspace)?.status === 'ready'
-        const scanError = currentState.worktreeCreationScanError
-        return {
-          creationScanError:
-            scanError?.workspaceId === activeWorkspace?.id ? scanError?.message : undefined,
-          terminalWorktreeUnavailable:
-            activeWorkspace?.kind === 'git-worktree' &&
-            currentState.terminalWorktreeErrorId === activeWorkspace.id &&
-            !worktreeReady,
-          worktreeTerminalLimitReached: worktreeReady && currentState.tabs.length >= MAX_TERMINALS,
+  const {
+    scanEntry,
+    terminalWorktreeUnavailable,
+    worktreeTerminalLimitReached,
+    creationScanError,
+  } = useWorkspace(
+    useShallow((currentState) => {
+      const entry = activeWorkspace ? workspaceWorktree(currentState, activeWorkspace) : undefined
+      const worktreeReady = entry?.status === 'ready'
+      const scanError = currentState.worktreeCreationScanError
+      return {
+        scanEntry: entry,
+        creationScanError:
+          scanError?.workspaceId === activeWorkspace?.id ? scanError?.message : undefined,
+        terminalWorktreeUnavailable:
+          activeWorkspace?.kind === 'git-worktree' &&
+          !worktreeReady &&
+          (currentState.terminalWorktreeErrorId === activeWorkspace.id || !!entry),
+        worktreeTerminalLimitReached: worktreeReady && currentState.tabs.length >= MAX_TERMINALS,
+      }
+    }),
+  )
+  const activeRescanError =
+    rescanError && rescanError.workspaceId === activeWorkspace?.id ? rescanError.message : undefined
+  const worktreeStatus = scanEntry?.status
+  const worktreeIssue = terminalWorktreeUnavailable
+    ? worktreeStatus === 'missing'
+      ? {
+          tone: 'destructive' as const,
+          icon: 'unlink' as const,
+          title: 'Worktree 目录已失效',
+          description: activeRescanError || scanEntry?.error || 'Worktree 目录不存在或已取消登记。',
+          preferRescan: false,
         }
-      }),
-    )
-  const terminalError = terminalWorktreeUnavailable ? 'Worktree 不可用，无法新建终端。' : undefined
-  const terminalEmptyError =
-    terminalError || (creationScanError ? 'Worktree 已创建，但扫描失败' : undefined)
+      : worktreeStatus === 'conflict'
+        ? {
+            tone: 'destructive' as const,
+            icon: 'alert' as const,
+            title: 'Worktree 身份冲突',
+            description:
+              activeRescanError ||
+              scanEntry?.error ||
+              '目标目录或仓库归属与登记不一致，无法直接删除。',
+            preferRescan: false,
+          }
+        : {
+            tone: 'warning' as const,
+            icon: 'slash' as const,
+            title: 'Worktree 暂时不可用',
+            description:
+              activeRescanError || scanEntry?.error || '暂时无法确认 Worktree 状态，请重新扫描。',
+            preferRescan: true,
+          }
+    : creationScanError
+      ? {
+          tone: 'warning' as const,
+          icon: 'alert' as const,
+          title: 'Worktree 已创建，但状态扫描未完成',
+          description: activeRescanError || creationScanError,
+          preferRescan: true,
+        }
+      : undefined
   const terminalEmpty = !!state.selectedProject && !currentTabs.length
   const shortcutLabel = (id: string) =>
     formatShortcut(
       shortcutBinding(state.shortcuts, id, window.desktop.platform),
       window.desktop.platform,
     )
+
+  async function handleRescan() {
+    if (!activeWorkspace || rescanning || state.removingWorkspace || state.creatingWorktree) return
+    setRescanning(true)
+    setRescanError(undefined)
+    try {
+      await state.refreshWorktrees(activeWorkspace.projectPath)
+    } catch (cause) {
+      setRescanError({
+        workspaceId: activeWorkspace.id,
+        message: cause instanceof Error ? cause.message : String(cause),
+      })
+    } finally {
+      setRescanning(false)
+    }
+  }
+
   return (
     <main
       className="terminal-workspace flex min-h-0 min-w-0 flex-1 flex-col"
@@ -149,40 +227,76 @@ export function WorkspaceStage({
         {terminalEmpty && (
           <Empty className="terminal-empty-state col-start-1 row-start-1 size-full rounded-none p-8">
             <EmptyHeader className="terminal-empty-content">
-              <EmptyMedia variant="icon" className="terminal-empty-media">
-                <TerminalIcon
-                  className="terminal-empty-icon text-app-muted-foreground"
-                  aria-hidden="true"
-                />
+              <EmptyMedia
+                variant="icon"
+                className="terminal-empty-media"
+                data-tone={worktreeIssue?.tone}
+              >
+                {worktreeIssue?.icon === 'unlink' ? (
+                  <Unlink className="terminal-empty-icon" aria-hidden="true" />
+                ) : worktreeIssue?.icon === 'alert' ? (
+                  <TriangleAlert className="terminal-empty-icon" aria-hidden="true" />
+                ) : worktreeIssue?.icon === 'slash' ? (
+                  <CircleSlash className="terminal-empty-icon" aria-hidden="true" />
+                ) : (
+                  <TerminalIcon
+                    className="terminal-empty-icon text-app-muted-foreground"
+                    aria-hidden="true"
+                  />
+                )}
               </EmptyMedia>
               <EmptyTitle
-                className={cn('terminal-empty-title', terminalEmptyError && 'text-destructive')}
-                role={terminalEmptyError ? 'alert' : undefined}
+                className={cn(
+                  'terminal-empty-title',
+                  worktreeIssue?.tone === 'destructive' && 'text-destructive',
+                )}
+                role={worktreeIssue ? 'alert' : undefined}
               >
-                {terminalEmptyError ||
+                {worktreeIssue?.title ||
                   (worktreeTerminalLimitReached ? '终端已达上限' : '当前工作区没有运行中的终端')}
               </EmptyTitle>
-              {creationScanError && !terminalError && (
+              {worktreeIssue && (
                 <EmptyDescription className="terminal-empty-scan-error min-w-0 wrap-anywhere">
-                  {creationScanError}
+                  {worktreeIssue.description}
                 </EmptyDescription>
               )}
-              {worktreeTerminalLimitReached && (
-                <EmptyDescription className="terminal-empty-limit-description">
-                  Worktree 已就绪，关闭一个标签后可新建终端。
+              {worktreeTerminalLimitReached && !worktreeIssue && (
+                <EmptyDescription className="terminal-empty-limit-description tabular-nums">
+                  Worktree 已就绪（{state.tabCount} / {MAX_TERMINALS}），关闭一个标签后可新建终端。
                 </EmptyDescription>
               )}
             </EmptyHeader>
-            {terminalError && activeWorkspace ? (
-              <Button
-                variant="destructive"
-                size="sm"
-                className="terminal-empty-remove-workspace"
-                disabled={!!state.removingWorkspace || state.creatingWorktree}
-                onClick={() => void state.removeWorkspace(activeWorkspace.id, 'unlink')}
-              >
-                移除工作区
-              </Button>
+            {worktreeIssue && activeWorkspace ? (
+              <EmptyContent className="terminal-empty-actions flex-row justify-center gap-2">
+                <Button
+                  variant={worktreeIssue.preferRescan ? 'default' : 'outline'}
+                  size="sm"
+                  className="terminal-empty-rescan-worktree"
+                  disabled={rescanning || !!state.removingWorkspace || state.creatingWorktree}
+                  onClick={() => void handleRescan()}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'terminal-empty-rescan-icon',
+                      rescanning && 'motion-safe:animate-spin',
+                    )}
+                    data-icon="inline-start"
+                    aria-hidden="true"
+                  />
+                  {rescanning ? '扫描中…' : '重新扫描'}
+                </Button>
+                {terminalWorktreeUnavailable && (
+                  <Button
+                    variant={worktreeIssue.preferRescan ? 'outline' : 'destructive'}
+                    size="sm"
+                    className="terminal-empty-remove-workspace"
+                    disabled={rescanning || !!state.removingWorkspace || state.creatingWorktree}
+                    onClick={() => void state.removeWorkspace(activeWorkspace.id, 'unlink')}
+                  >
+                    移除工作区
+                  </Button>
+                )}
+              </EmptyContent>
             ) : (
               !worktreeTerminalLimitReached && (
                 <Button

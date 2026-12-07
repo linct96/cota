@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { Lock, Pencil, Trash2, Unlink } from 'lucide-react'
+import { CircleSlash, Lock, Pencil, RefreshCw, Trash2, TriangleAlert, Unlink } from 'lucide-react'
 import { currentWorkspace, useWorkspace } from '@/state/workspace'
 import { useLeftPanel } from '@/state/left-panel-store'
 import type { ProjectWorkspace, WorktreeState } from '../../../../../shared/contracts'
@@ -25,12 +25,13 @@ function worktreeStatusBadge(scanEntry: WorktreeState | undefined) {
   if (!scanEntry) return undefined
   if (scanEntry.status === 'ready') {
     if (!scanEntry.worktree?.locked) return undefined
+    const reason = scanEntry.worktree.lockReason?.trim()
     return {
       variant: 'warning' as const,
       tone: 'warning' as const,
       icon: 'lock' as const,
       label: '已锁定',
-      fallbackTitle: 'Worktree 已锁定',
+      fallbackTitle: reason ? `Worktree 已锁定：${reason}` : 'Worktree 已锁定',
     }
   }
   if (scanEntry.status === 'missing') {
@@ -46,16 +47,25 @@ function worktreeStatusBadge(scanEntry: WorktreeState | undefined) {
     return {
       variant: 'destructive' as const,
       tone: 'destructive' as const,
-      icon: 'unlink' as const,
+      icon: 'alert' as const,
       label: '已冲突',
       fallbackTitle: 'Worktree 存在冲突',
+    }
+  }
+  if (scanEntry.status === 'unavailable') {
+    return {
+      variant: 'warning' as const,
+      tone: 'warning' as const,
+      icon: 'slash' as const,
+      label: '不可用',
+      fallbackTitle: 'Worktree 暂时不可用',
     }
   }
   return {
     variant: 'secondary' as const,
     tone: 'neutral' as const,
     icon: null,
-    label: scanEntry.status === 'unavailable' ? '不可用' : scanEntry.status,
+    label: scanEntry.status,
     fallbackTitle: undefined,
   }
 }
@@ -95,6 +105,7 @@ export const WorkspaceItem = memo(function WorkspaceItem({
       ready: currentState.ready,
       creatingWorktree: currentState.creatingWorktree,
       selectProject: currentState.selectProject,
+      refreshWorktrees: currentState.refreshWorktrees,
     })),
   )
   const agentsOpen = useLeftPanel((currentState) => currentState.agentsOpen)
@@ -103,6 +114,9 @@ export const WorkspaceItem = memo(function WorkspaceItem({
   const isSelected = path === state.selectedProject && workspace.id === workspaceId
   const scanEntry = state.scanEntry
   const worktreeMissing = scanEntry?.status === 'missing'
+  const worktreeConflict = scanEntry?.status === 'conflict'
+  const worktreeUnlinkOnly = worktreeMissing || worktreeConflict
+  const worktreeAbnormal = workspace.kind === 'git-worktree' && scanEntry?.status !== 'ready'
   const worktreeBadge =
     workspace.kind === 'git-worktree' ? worktreeStatusBadge(scanEntry) : undefined
   const worktree = scanEntry?.worktree
@@ -180,6 +194,18 @@ export const WorkspaceItem = memo(function WorkspaceItem({
               {worktreeBadge.icon === 'unlink' && (
                 <Unlink className="project-item-worktree-status-icon size-2.5" aria-hidden="true" />
               )}
+              {worktreeBadge.icon === 'alert' && (
+                <TriangleAlert
+                  className="project-item-worktree-status-icon size-2.5"
+                  aria-hidden="true"
+                />
+              )}
+              {worktreeBadge.icon === 'slash' && (
+                <CircleSlash
+                  className="project-item-worktree-status-icon size-2.5"
+                  aria-hidden="true"
+                />
+              )}
               {worktreeBadge.icon === 'lock' && (
                 <Lock className="project-item-worktree-status-icon size-2.5" aria-hidden="true" />
               )}
@@ -209,6 +235,16 @@ export const WorkspaceItem = memo(function WorkspaceItem({
         className="project-dropdown-menu"
       >
         <ContextMenuGroup className="project-menu-actions">
+          {worktreeAbnormal && (
+            <ContextMenuItem
+              disabled={!state.ready || !!state.removingWorkspace || state.creatingWorktree}
+              className="workspace-rescan-item"
+              onClick={() => void state.refreshWorktrees(path).catch(console.error)}
+            >
+              <RefreshCw className="workspace-rescan-icon" />
+              <span className="workspace-rescan-label">重新扫描</span>
+            </ContextMenuItem>
+          )}
           {!worktreeMissing && (
             <>
               <AgentMenu
@@ -233,7 +269,7 @@ export const WorkspaceItem = memo(function WorkspaceItem({
           <ContextMenuItem
             variant="destructive"
             title={
-              worktreeMissing || workspace.kind === 'git-worktree'
+              worktreeUnlinkOnly || workspace.kind === 'git-worktree'
                 ? undefined
                 : state.canRemove
                   ? '仅删除此工作区并结束其终端，不影响其他工作区或本地文件'
@@ -242,12 +278,12 @@ export const WorkspaceItem = memo(function WorkspaceItem({
             disabled={!state.canRemove || !!state.removingWorkspace || state.creatingWorktree}
             className="workspace-delete-item"
             onClick={() =>
-              actions.removeWorkspace(workspace, worktreeMissing ? 'unlink' : undefined)
+              actions.removeWorkspace(workspace, worktreeUnlinkOnly ? 'unlink' : undefined)
             }
           >
             <Trash2 className="workspace-delete-icon" />
             <span className="workspace-delete-label">
-              {worktreeMissing
+              {worktreeUnlinkOnly
                 ? '移除工作区'
                 : workspace.kind === 'git-worktree'
                   ? '删除工作树'
