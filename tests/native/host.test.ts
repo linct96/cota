@@ -1,12 +1,11 @@
 import { execFile } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { Terminal } from '@xterm/headless'
 import { expect, it, vi } from 'vitest'
@@ -223,10 +222,15 @@ child.once('spawn', () => { console.log(child.pid); child.unref() })
   expect(first.output).toContain(cwd)
   expect(first.output).toMatch(/31\s+91/)
   const shellPid = Number(/COTA_SHELL_PID=(\d+)/.exec(first.output)![1])
+  const startSlowView = 'view-start'
+  // Keep PowerShell in one command so reattachment doesn't race Ctrl+C resetting its prompt.
   await first.client.request('write', [
     options.id,
     isWindows
-      ? "[Console]::Write(([char]27)+'[?1049h'+([char]27)+'[2J'+([char]27)+'[4;9H'+'COTA_TUI_'+'ACTIVE'); Start-Sleep -Seconds 30\r"
+      ? "[Console]::Write(([char]27)+'[?1049h'+([char]27)+'[2J'+([char]27)+'[4;9H'+'COTA_TUI_'+'ACTIVE'); " +
+        `while (-not (Test-Path -LiteralPath '${startSlowView}')) { Start-Sleep -Milliseconds 50 }; ` +
+        "[Console]::Write(([char]27)+'[?1049l'); for ($i=0; $i -lt 16000; $i++) { [Console]::WriteLine('slow view '+$i) }; " +
+        "Set-Content -LiteralPath 'view-completed.pid' -Value $PID -Encoding ascii; [Console]::WriteLine('COTA_DONE_PID='+$PID)\r"
       : "printf '\\033[?1049h\\033[2J\\033[4;9HCOTA_TUI_ACTIVE'\r",
   ])
   await expect
@@ -267,21 +271,19 @@ child.once('spawn', () => { console.log(child.pid); child.unref() })
   } finally {
     terminal.dispose()
   }
-  if (isWindows) {
-    await second.client.request('write', [options.id, '\x03'])
-    await delay(300)
-  }
   const cleanup = { ...options, id: randomUUID() }
   await second.client.request('create', [cleanup, preferences])
   await second.client.request('attach', [{ ...cleanup, attachmentId: randomUUID() }])
   const generation = second.client.connectionGeneration
   stalledAttachments.add(attachmentId)
-  await second.client.request('write', [
-    options.id,
-    isWindows
-      ? "[Console]::Write(([char]27)+'[?1049l'); for ($i=0; $i -lt 16000; $i++) { [Console]::WriteLine('slow view '+$i) }; Set-Content -LiteralPath 'view-completed.pid' -Value $PID -Encoding ascii; [Console]::WriteLine('COTA_DONE_PID='+$PID)\r"
-      : "printf '\\033[?1049l'; for ((i=0;i<16000;i++)); do printf 'slow view %05d\\n' \"$i\"; done; printf '%s\\n' \"$$\" > view-completed.pid; printf '\\nCOTA_DONE_PID=%s\\n' \"$$\"\r",
-  ])
+  if (isWindows) {
+    await writeFile(join(cwd, startSlowView), '')
+  } else {
+    await second.client.request('write', [
+      options.id,
+      "printf '\\033[?1049l'; for ((i=0;i<16000;i++)); do printf 'slow view %05d\\n' \"$i\"; done; printf '%s\\n' \"$$\" > view-completed.pid; printf '\\nCOTA_DONE_PID=%s\\n' \"$$\"\r",
+    ])
+  }
   await expect.poll(() => second.output, poll).toMatch(/slow view 0*42\b/)
   const completion = join(cwd, 'view-completed.pid')
   await expect(readFile(completion)).rejects.toMatchObject({ code: 'ENOENT' })
