@@ -2,22 +2,22 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   check:
     name: ${{ matrix.name }}
+    if: github.event_name == 'push' || (github.base_ref == 'main' && github.event.action != 'ready_for_review')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    concurrency:
+      group: ci-check-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -66,3 +66,23 @@ jobs:
       - name: Test native integration
         if: runner.os != 'Linux'
         run: pnpm test:native
+
+  react-doctor:
+    name: React Doctor
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    concurrency:
+      group: react-doctor-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # React Doctor needs the PR merge base to report only new issues.
+          persist-credentials: false
+      - uses: millionco/react-doctor@v2
+        with:
+          blocking: none
+          commit-status: false
