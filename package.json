@@ -26,7 +26,8 @@
     "pack": "pnpm build && electron-builder --config electron-builder.config.cjs --dir",
     "dist": "pnpm build && electron-builder --config electron-builder.config.cjs",
     "dist:mac": "pnpm run dist --mac --arm64",
-    "dist:win": "pnpm run dist --win --x64"
+    "dist:win": "pnpm run dist --win --x64",
+    "doctor": "npx react-doctor@latest"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
