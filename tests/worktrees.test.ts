@@ -212,6 +212,40 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       vi.spyOn(Math, 'random').mockReturnValue(0)
       expect(await manager.suggestName(repo)).toEqual({ name: 'venus', branchPrefix: 'cota-test' })
     })
+    it('unlinks only the worktree sessions when a separate project uses the same directory', async () => {
+      const { record, workspace } = await manager.createWorktree(input(repo))
+      const local = await config.addProject(record.path)
+      const localSession: TerminalSession = {
+        id: randomUUID(),
+        projectPath: local.projectPath,
+        workspaceId: local.id,
+        cwd: record.path,
+        workspaceKind: 'local',
+        cols: 80,
+        rows: 24,
+        exited: false,
+      }
+      const worktreeSession: TerminalSession = {
+        ...localSession,
+        id: randomUUID(),
+        projectPath: workspace.projectPath,
+        workspaceId: workspace.id,
+        workspaceKind: 'git-worktree',
+        worktreeId: record.id,
+        repoCommonDir: record.repoCommonDir,
+      }
+      const options = removalOptions()
+      options.sessions
+        .mockResolvedValueOnce([localSession, worktreeSession])
+        .mockResolvedValueOnce([localSession])
+      expect(await manager.unlinkWorktree(record.id, options)).toBe(true)
+      expect(options.close).toHaveBeenCalledExactlyOnceWith(worktreeSession.id)
+      expect(config.snapshot().layout?.workspaces).toContainEqual(local)
+      expect(await service.listWorktrees(repo)).toContainEqual(
+        expect.objectContaining({ path: record.path }),
+      )
+    })
+
     it('deletes only a clean created worktree and preserves its branch by default', async () => {
       const { record } = await manager.createWorktree({ ...input(repo), name: 'mercury' })
       expect((await manager.inspectRemoval(record.id, [])).allowed).toBe(true)

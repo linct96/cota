@@ -266,9 +266,11 @@ export class WorktreeRemoval {
         if (JSON.stringify(this.registered(record.id)) !== JSON.stringify(record))
           throw new WorktreeError('REPOSITORY_UNAVAILABLE', '登记已改变，请重新扫描。')
         if (!(await options.confirm())) return false
-        for (const session of this.relatedSessions(record, await options.sessions()))
+        const belongsToWorktree = (session: TerminalSession) =>
+          session.workspaceKind === 'git-worktree' && session.worktreeId === record.id
+        for (const session of (await options.sessions()).filter(belongsToWorktree))
           await options.close(session.id)
-        if (this.relatedSessions(record, await options.sessions()).length)
+        if ((await options.sessions()).some(belongsToWorktree))
           throw new Error('关联终端未能全部结束，登记已保留。')
         await this.access.config.forgetWorktree(record.id)
         return true
