@@ -176,12 +176,13 @@ export const createWorkspaceActions: StateCreator<
       return true
     },
 
-    async removeWorkspace(id, mode) {
+    async removeWorkspace(id) {
       const workspace = get().workspaces.find((item) => item.id === id)
       if (!workspace || get().removingWorkspace || get().creatingWorktree) return false
-      if (workspace.kind === 'git-worktree')
-        return get().removeWorktree(workspace.worktreeId, mode ?? 'delete')
-      if (mode === 'unlink') return false
+      if (workspace.kind === 'git-worktree') {
+        await get().openWorktreeRemoval(workspace.worktreeId)
+        return false
+      }
       if (
         !get().workspaces.some(
           (item) =>

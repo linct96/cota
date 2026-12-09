@@ -128,7 +128,6 @@ beforeEach(() => {
     linkGitWorktree: vi.fn(),
     inspectWorktreeRemoval: vi.fn(),
     removeGitWorktree: vi.fn(),
-    unlinkGitWorktree: vi.fn(),
     worktreeSetupConfig: vi.fn(),
     saveWorktreeSetupConfig: vi.fn(),
     listWorkspaceOpeners: vi.fn().mockResolvedValue({ ok: true, value: [] }),

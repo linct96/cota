@@ -288,21 +288,76 @@ export const REMOVAL_BLOCKER_LABELS: Record<RemovalBlocker, string> = {
   GIT_UNAVAILABLE: 'Git 查询不可用',
   OWNERSHIP_MISMATCH: '路径或仓库归属不匹配',
 }
+export type WorktreeRemovalStrategy = 'git' | 'physical'
+export type WorktreeRemovalFailureKind =
+  | 'dirty_worktree'
+  | 'snapshot_changed'
+  | 'checkout_changed'
+  | 'occupied'
+  | 'git_remove_failed'
+  | 'hard_blocked'
+  | 'initializing'
+  | 'config_persist_failed'
+
+export interface WorktreeChangeEntry {
+  path: string
+  kind: 'dirty' | 'untracked' | 'ignored'
+}
+
+export interface WorktreeRemovalSnapshot {
+  fingerprint: string
+  head: string | null
+  branch: string | null
+  dirtyCount: number
+  untrackedCount: number
+  ignoredCount: number
+  entries: WorktreeChangeEntry[]
+}
+
+export interface WorktreeCheckout {
+  branch: string | null
+  head: string
+}
+
 export interface WorktreeRemovalCheck {
   allowed: boolean
   worktreeId: string
   worktreePath: string
   currentBranch: string | null
+  checkout: WorktreeCheckout | null
   branchMerged?: boolean
+  managed: boolean
   blockers: RemovalBlocker[]
   liveTerminalIds: string[]
+  snapshot?: WorktreeRemovalSnapshot
 }
+
+export interface RemoveWorktreeRequest {
+  strategy?: WorktreeRemovalStrategy
+  expectedCheckout: WorktreeCheckout | null
+  expectedBranchMerged?: boolean
+  expectedFingerprint?: string
+}
+
+export interface WorktreeRemovalFailure {
+  kind: WorktreeRemovalFailureKind
+  message: string
+  blockers?: RemovalBlocker[]
+  snapshot?: WorktreeRemovalSnapshot
+  changedSinceSnapshot?: boolean
+  terminalsClosed?: boolean
+  directoryRemoved?: boolean
+  canForceDelete?: boolean
+}
+
 export interface RemoveWorktreeResult {
   removed: boolean
   cancelled?: boolean
+  strategy?: WorktreeRemovalStrategy
   branchRetained?: boolean
   warning?: string
   operationId: string
+  failure?: WorktreeRemovalFailure
 }
 
 export const AGENT_PROVIDERS = {
@@ -479,7 +534,6 @@ export interface ConfirmationNotice {
 
 export interface ConfirmationRequest {
   id: string
-  worktreeRemovalId?: string
   title: string
   description: string
   confirmLabel?: string
@@ -587,8 +641,10 @@ export interface DesktopAPI {
   createGitWorktree: (input: CreateWorktreeRequest) => Promise<Result<CreateWorktreeResult>>
   linkGitWorktree: (path: string, worktreePath: string) => Promise<Result<CreateWorktreeResult>>
   inspectWorktreeRemoval: (id: string) => Promise<Result<WorktreeRemovalCheck>>
-  removeGitWorktree: (id: string, deleteBranch: boolean) => Promise<Result<RemoveWorktreeResult>>
-  unlinkGitWorktree: (id: string) => Promise<Result<boolean>>
+  removeGitWorktree: (
+    id: string,
+    request: RemoveWorktreeRequest,
+  ) => Promise<Result<RemoveWorktreeResult>>
   worktreeSetupConfig: (projectPath: string) => Promise<Result<WorktreeSetupRule[]>>
   saveWorktreeSetupConfig: (
     projectPath: string,

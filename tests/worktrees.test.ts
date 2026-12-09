@@ -198,59 +198,37 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       await expect(manager.linkWorktree(repo, repo)).rejects.toThrow('linked Worktree')
       const options = removalOptions()
       await writeFile(join(external, 'untracked'), 'keep')
-      await expect(manager.removeWorktree(linked.record.id, options)).rejects.toMatchObject({
-        code: 'REMOVAL_BLOCKED',
+      expect(await manager.removeWorktree(linked.record.id, options)).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'hard_blocked',
+          blockers: ['UNMANAGED'],
+        },
       })
-      expect(options.confirm).not.toHaveBeenCalled()
+      expect(
+        await manager.removeWorktree(linked.record.id, removalOptions('physical')),
+      ).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'hard_blocked',
+          blockers: ['UNMANAGED'],
+        },
+      })
       expect(await readFile(join(external, 'untracked'), 'utf8')).toBe('keep')
       await rm(join(external, 'untracked'))
-      expect(await manager.unlinkWorktree(linked.record.id, options)).toBe(true)
       expect(await readFile(join(external, 'example.txt'), 'utf8')).toBe('initial\n')
       expect(await service.listWorktrees(repo)).toHaveLength(2)
-      expect(config.snapshot().worktreeRecords).toEqual([])
+      expect(config.snapshot().worktreeRecords).toEqual([linked.record])
       await git(repo, 'worktree', 'remove', external)
       vi.spyOn(Math, 'random').mockReturnValue(0)
       expect(await manager.suggestName(repo)).toEqual({ name: 'venus', branchPrefix: 'cota-test' })
     })
-    it('unlinks only the worktree sessions when a separate project uses the same directory', async () => {
-      const { record, workspace } = await manager.createWorktree(input(repo))
-      const local = await config.addProject(record.path)
-      const localSession: TerminalSession = {
-        id: randomUUID(),
-        projectPath: local.projectPath,
-        workspaceId: local.id,
-        cwd: record.path,
-        workspaceKind: 'local',
-        cols: 80,
-        rows: 24,
-        exited: false,
-      }
-      const worktreeSession: TerminalSession = {
-        ...localSession,
-        id: randomUUID(),
-        projectPath: workspace.projectPath,
-        workspaceId: workspace.id,
-        workspaceKind: 'git-worktree',
-        worktreeId: record.id,
-        repoCommonDir: record.repoCommonDir,
-      }
-      const options = removalOptions()
-      options.sessions
-        .mockResolvedValueOnce([localSession, worktreeSession])
-        .mockResolvedValueOnce([localSession])
-      expect(await manager.unlinkWorktree(record.id, options)).toBe(true)
-      expect(options.close).toHaveBeenCalledExactlyOnceWith(worktreeSession.id)
-      expect(config.snapshot().layout?.workspaces).toContainEqual(local)
-      expect(await service.listWorktrees(repo)).toContainEqual(
-        expect.objectContaining({ path: record.path }),
-      )
-    })
-
-    it('deletes only a clean created worktree and preserves its branch by default', async () => {
+    it('deletes a clean created worktree along with its branch by default', async () => {
       const { record } = await manager.createWorktree({ ...input(repo), name: 'mercury' })
       expect((await manager.inspectRemoval(record.id, [])).allowed).toBe(true)
-      const options = removalOptions()
-      expect(await manager.removeWorktree(record.id, options)).toMatchObject({
+      expect(
+        await manager.removeWorktree(record.id, { ...removalOptions(), deleteBranch: false }),
+      ).toMatchObject({
         removed: true,
         branchRetained: true,
       })
@@ -274,15 +252,12 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       const retry = await restarted.planWorktree({ ...input(repo, 'next'), name: 'mercury' })
       expect(retry.path).toBe(`${record.path}-2`)
       const merged = await restarted.createWorktree(input(repo, 'merged'))
-      const deleteOptions = { ...removalOptions(), deleteBranch: true }
-      expect(await restarted.removeWorktree(merged.record.id, deleteOptions)).toMatchObject({
+      const inspect = await restarted.inspectRemoval(merged.record.id, [])
+      expect(inspect).toMatchObject({ currentBranch: 'merged', branchMerged: true, managed: true })
+      expect(await restarted.removeWorktree(merged.record.id, removalOptions())).toMatchObject({
         removed: true,
         branchRetained: false,
       })
-      expect(deleteOptions.confirm).toHaveBeenCalledWith(
-        expect.objectContaining({ currentBranch: 'merged', branchMerged: true }),
-        false,
-      )
       expect(await git(repo, 'branch', '--list', 'merged')).toBe('')
     }, 15000)
     it.each([
@@ -290,63 +265,137 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       ['UNTRACKED_FILES', 'untracked', 'keep'],
       ['IGNORED_CONTENT', 'ignored', 'keep ignored'],
     ] as const)(
-      'requires force confirmation for %s and preserves a cancelled removal',
+      'stops L1 git removal on %s without closing terminals and offers force deletion',
       async (blocker, name, content) => {
         const { record } = await manager.createWorktree(input(repo))
-        const options = removalOptions()
-        options.confirm.mockResolvedValue(false)
+        const options = removalOptions('git')
         if (blocker === 'IGNORED_CONTENT')
           await writeFile(join(repo, '.git', 'info', 'exclude'), 'ignored\n')
         await writeFile(join(record.path, name), content)
         expect((await manager.inspectRemoval(record.id, [])).blockers).toContain(blocker)
-        expect(await manager.removeWorktree(record.id, options)).toMatchObject({ cancelled: true })
-        expect(options.confirm).toHaveBeenLastCalledWith(
-          expect.objectContaining({ blockers: [blocker] }),
-          true,
-        )
+        expect(await manager.removeWorktree(record.id, options)).toMatchObject({
+          removed: false,
+          failure: {
+            kind: 'dirty_worktree',
+            blockers: [blocker],
+            canForceDelete: true,
+          },
+        })
         expect(await readFile(join(record.path, name), 'utf8')).toBe(content)
         expect(options.close).not.toHaveBeenCalled()
       },
       15000,
     )
 
-    it('never offers force removal of a locked worktree', async () => {
-      const { record } = await manager.createWorktree(input(repo))
-      const options = removalOptions()
-      options.confirm.mockResolvedValue(true)
+    it('blocks deletion of a locked worktree even when locked while closing terminals', async () => {
+      const { record, workspace } = await manager.createWorktree(input(repo))
       await git(repo, 'worktree', 'lock', '--reason', 'keep', record.path)
       expect((await manager.inspectRemoval(record.id, [])).blockers).toContain('LOCKED')
-      await expect(manager.removeWorktree(record.id, options)).rejects.toMatchObject({
-        code: 'REMOVAL_BLOCKED',
+      for (const strategy of ['git', 'physical'] as const) {
+        expect(await manager.removeWorktree(record.id, removalOptions(strategy))).toMatchObject({
+          removed: false,
+          failure: {
+            kind: 'hard_blocked',
+            blockers: ['LOCKED'],
+          },
+        })
+      }
+      await git(repo, 'worktree', 'unlock', record.path)
+      const check = await manager.inspectRemoval(record.id, [])
+      const options = removalOptions('physical')
+      options.sessions.mockResolvedValueOnce([
+        {
+          id: randomUUID(),
+          projectPath: repo,
+          workspaceId: workspace.id,
+          cwd: record.path,
+          workspaceKind: 'git-worktree',
+          worktreeId: record.id,
+          repoCommonDir: record.repoCommonDir,
+          cols: 80,
+          rows: 24,
+          exited: false,
+        },
+      ])
+      options.close.mockImplementationOnce(async () => {
+        await git(repo, 'worktree', 'lock', record.path)
       })
-      expect(options.confirm).not.toHaveBeenCalled()
+      expect(
+        await manager.removeWorktree(record.id, {
+          ...options,
+          expectedCheckout: check.checkout,
+          expectedFingerprint: check.snapshot!.fingerprint,
+        }),
+      ).toMatchObject({
+        removed: false,
+        failure: { kind: 'hard_blocked', blockers: ['LOCKED'], terminalsClosed: true },
+      })
       expect(await readFile(join(record.path, 'example.txt'), 'utf8')).toBe('initial\n')
       expect(config.snapshot().worktreeRecords).toEqual([record])
     }, 15000)
 
-    it('removes staged, untracked and ignored contents only after force confirmation', async () => {
+    it('removes staged, untracked and ignored contents by physical deletion only after confirming the current snapshot', async () => {
       const { record } = await manager.createWorktree(input(repo))
-      const options = removalOptions()
-      options.confirm.mockResolvedValue(true)
       await writeFile(join(repo, '.git', 'info', 'exclude'), 'ignored\n')
       await writeFile(join(record.path, 'example.txt'), 'staged change')
       await git(record.path, 'add', 'example.txt')
       await writeFile(join(record.path, 'untracked'), 'discard')
       await writeFile(join(record.path, 'ignored'), 'discard ignored')
-      expect(await manager.removeWorktree(record.id, options)).toMatchObject({
-        removed: true,
-        branchRetained: true,
+      const check = await manager.inspectRemoval(record.id, [])
+      expect(check).toMatchObject({
+        blockers: expect.arrayContaining(['DIRTY', 'UNTRACKED_FILES', 'IGNORED_CONTENT']),
+        snapshot: {
+          dirtyCount: 1,
+          untrackedCount: 1,
+          ignoredCount: 1,
+          fingerprint: expect.stringMatching(/^git-v1:/),
+        },
       })
-      expect(options.confirm).toHaveBeenCalledWith(
-        expect.objectContaining({
-          blockers: expect.arrayContaining(['DIRTY', 'UNTRACKED_FILES', 'IGNORED_CONTENT']),
+      const firstFingerprint = check.snapshot!.fingerprint
+      // Adding another untracked file keeps the same blocker category, but must be caught by fingerprint check.
+      await writeFile(join(record.path, 'added-before-confirm.txt'), 'keep me')
+      const staleAttempt = await manager.removeWorktree(record.id, {
+        ...removalOptions('physical'),
+        expectedCheckout: check.checkout,
+        expectedFingerprint: firstFingerprint,
+      })
+      expect(staleAttempt).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'snapshot_changed',
+          changedSinceSnapshot: true,
+          snapshot: {
+            untrackedCount: 2,
+            entries: expect.arrayContaining([
+              { path: 'added-before-confirm.txt', kind: 'untracked' },
+            ]),
+          },
+        },
+      })
+      expect(staleAttempt.failure?.canForceDelete).toBeFalsy()
+      expect(await readFile(join(record.path, 'added-before-confirm.txt'), 'utf8')).toBe('keep me')
+      const sibling = join(root, 'sibling')
+      await git(repo, 'worktree', 'add', '-b', 'sibling', sibling)
+      await rm(sibling, { recursive: true })
+      expect(
+        await manager.removeWorktree(record.id, {
+          ...removalOptions('physical'),
+          expectedCheckout: check.checkout,
+          expectedFingerprint: staleAttempt.failure!.snapshot!.fingerprint,
         }),
-        true,
-      )
+      ).toMatchObject({
+        removed: true,
+        strategy: 'physical',
+        branchRetained: false,
+      })
       await expect(lstat(record.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      const listed = await service.listWorktrees(repo)
+      expect(listed.some((worktree) => worktree.path === record.path)).toBe(false)
+      expect(listed).toContainEqual(expect.objectContaining({ path: sibling, prunable: true }))
+      expect(await git(repo, 'branch', '--list', 'feature/中文')).toBe('')
       expect(config.snapshot().worktreeRecords).toEqual([])
     }, 15000)
-    it('blocks populated submodules even when Git status is clean', async () => {
+    it('supports physical fallback for populated submodules', async () => {
       const module = join(root, 'module')
       await init(module)
       await git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', module, 'module')
@@ -357,11 +406,38 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       expect((await manager.inspectRemoval(record.id, [])).blockers).toContain(
         'POPULATED_SUBMODULE',
       )
-      await expect(manager.removeWorktree(record.id, removalOptions())).rejects.toMatchObject({
-        code: 'REMOVAL_BLOCKED',
+      const subResult = await manager.removeWorktree(record.id, removalOptions('git'))
+      expect(subResult).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'git_remove_failed',
+          blockers: ['POPULATED_SUBMODULE'],
+          canForceDelete: true,
+        },
       })
+      // Physical removal requires an explicit snapshot fingerprint for an existing directory.
+      expect(await manager.removeWorktree(record.id, removalOptions('physical'))).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'snapshot_changed',
+          changedSinceSnapshot: true,
+        },
+      })
+      expect(
+        await manager.removeWorktree(record.id, {
+          ...removalOptions('physical'),
+          expectedFingerprint: subResult.failure!.snapshot!.fingerprint,
+        }),
+      ).toMatchObject({
+        removed: true,
+        strategy: 'physical',
+        branchRetained: false,
+      })
+      await expect(lstat(record.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await service.listWorktrees(repo)).toHaveLength(1)
+      expect(await git(repo, 'branch', '--list', 'feature/中文')).toBe('')
     }, 15000)
-    it('blocks wrong environment ownership, main roots and symlink replacements', async () => {
+    it('blocks wrong environment ownership, main roots and symlink replacements even on physical strategy', async () => {
       const { record } = await manager.createWorktree(input(repo))
       const release = new WorktreeManager(config, join(root, '.cota', 'worktrees'))
       expect((await release.inspectRemoval(record.id, [])).blockers).toContain('OWNERSHIP_MISMATCH')
@@ -372,12 +448,32 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       await rm(record.path, { recursive: true })
       await linkDirectory(repo, record.path)
       expect((await manager.inspectRemoval(record.id, [])).blockers).toContain('OWNERSHIP_MISMATCH')
-      await expect(manager.removeWorktree(record.id, removalOptions())).rejects.toMatchObject({
-        code: 'REMOVAL_BLOCKED',
+      expect(await manager.removeWorktree(record.id, removalOptions('physical'))).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'hard_blocked',
+          blockers: ['OWNERSHIP_MISMATCH'],
+        },
       })
       expect(await readFile(join(repo, 'example.txt'), 'utf8')).toBe('initial\n')
+
+      // Replacing a missing managed worktree path with a different repository must never be physically deleted.
+      await rm(record.path)
+      const missingCheck = await manager.inspectRemoval(record.id, [])
+      expect(missingCheck.managed).toBe(false)
+      expect(missingCheck.snapshot).toBeUndefined()
+      await init(record.path)
+      await writeFile(join(record.path, 'other-repo.txt'), 'keep other project')
+      expect(await manager.removeWorktree(record.id, removalOptions('physical'))).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'hard_blocked',
+          blockers: ['OWNERSHIP_MISMATCH'],
+        },
+      })
+      expect(await readFile(join(record.path, 'other-repo.txt'), 'utf8')).toBe('keep other project')
     }, 15000)
-    it('matches sessions by cwd across workspace ids, cancels untouched and blocks failed process cleanup', async () => {
+    it('matches sessions by cwd across workspace ids, blocks failed process cleanup and retries cleanly', async () => {
       const { record } = await manager.createWorktree(input(repo))
       const session: TerminalSession = {
         id: randomUUID(),
@@ -389,132 +485,200 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
         rows: 24,
         exited: false,
       }
-      const options = removalOptions()
+      const options = removalOptions('git')
       options.sessions.mockResolvedValue([session])
-      options.confirm.mockResolvedValueOnce(false)
-      expect(await manager.removeWorktree(record.id, options)).toMatchObject({ cancelled: true })
-      expect(options.close).not.toHaveBeenCalled()
-      expect(options.confirm).toHaveBeenCalledWith(
-        expect.objectContaining({ liveTerminalIds: [session.id] }),
-        false,
-      )
+      expect((await manager.inspectRemoval(record.id, [session])).liveTerminalIds).toEqual([
+        session.id,
+      ])
       options.close.mockRejectedValueOnce(new Error('process still alive'))
-      await expect(manager.removeWorktree(record.id, options)).rejects.toThrow(
-        'process still alive',
-      )
+      expect(await manager.removeWorktree(record.id, options)).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'occupied',
+        },
+      })
       expect(config.snapshot().worktreeRecords).toEqual([record])
       expect((await manager.scanWorktrees(repo)).entries[0].status).toBe('ready')
       options.close.mockImplementation(() => {
-        try {
-          options.sessions.mockResolvedValue([])
-
-          return Promise.resolve()
-        } catch (cause) {
-          return Promise.reject(cause)
-        }
+        options.sessions.mockResolvedValue([])
+        return Promise.resolve()
       })
       expect(await manager.removeWorktree(record.id, options)).toMatchObject({ removed: true })
+      expect(options.releaseWatchers).toHaveBeenCalledWith(record.path)
     }, 15000)
-    it('rechecks dirty state after confirmation and holds terminal creation behind deletion', async () => {
+    it('catches new files written while closing terminals during L1 git removal and serializes terminal creation', async () => {
       const { record, workspace } = await manager.createWorktree(input(repo))
-      const options = removalOptions()
-      options.confirm.mockImplementationOnce(async () => {
-        await writeFile(join(record.path, 'after-confirm'), 'keep')
-        return true
+      const session: TerminalSession = {
+        id: randomUUID(),
+        projectPath: repo,
+        workspaceId: workspace.id,
+        cwd: record.path,
+        workspaceKind: 'git-worktree',
+        worktreeId: record.id,
+        repoCommonDir: record.repoCommonDir,
+        cols: 80,
+        rows: 24,
+        exited: false,
+      }
+      const options = removalOptions('git')
+      options.sessions.mockResolvedValueOnce([session]).mockResolvedValueOnce([])
+      options.close.mockImplementationOnce(async () => {
+        await writeFile(join(record.path, 'written-on-exit.txt'), 'keep')
       })
-      await expect(manager.removeWorktree(record.id, options)).rejects.toMatchObject({
-        code: 'REMOVAL_BLOCKED',
+      expect(await manager.removeWorktree(record.id, options)).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'dirty_worktree',
+          terminalsClosed: true,
+          blockers: ['UNTRACKED_FILES'],
+          canForceDelete: true,
+        },
       })
-      await rm(join(record.path, 'after-confirm'))
-      await writeFile(join(record.path, 'example.txt'), 'modified before confirmation')
-      options.confirm.mockImplementationOnce(async () => {
-        await writeFile(join(record.path, 'after-confirm'), 'keep')
-        return true
+      expect(await readFile(join(record.path, 'written-on-exit.txt'), 'utf8')).toBe('keep')
+      await rm(join(record.path, 'written-on-exit.txt'))
+
+      // Ignored files written while closing terminals must also be intercepted before L1 git removal.
+      await writeFile(join(repo, '.git', 'info', 'exclude'), 'exit-ignored.log\n')
+      const ignoredExitOptions = removalOptions('git')
+      ignoredExitOptions.sessions.mockResolvedValueOnce([session]).mockResolvedValueOnce([])
+      ignoredExitOptions.close.mockImplementationOnce(async () => {
+        await writeFile(join(record.path, 'exit-ignored.log'), 'session state')
       })
-      await expect(manager.removeWorktree(record.id, options)).rejects.toMatchObject({
-        code: 'REMOVAL_BLOCKED',
+      expect(await manager.removeWorktree(record.id, ignoredExitOptions)).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'dirty_worktree',
+          terminalsClosed: true,
+          blockers: ['IGNORED_CONTENT'],
+          canForceDelete: true,
+        },
       })
-      expect(await readFile(join(record.path, 'after-confirm'), 'utf8')).toBe('keep')
-      await rm(join(record.path, 'after-confirm'))
-      await git(record.path, 'restore', 'example.txt')
-      let release!: (answer: boolean) => void
+      expect(await readFile(join(record.path, 'exit-ignored.log'), 'utf8')).toBe('session state')
+      await rm(join(record.path, 'exit-ignored.log'))
+
+      let release!: () => void
       let entered!: () => void
       const ready = new Promise<void>((resolve) => {
         entered = resolve
       })
-      options.confirm.mockImplementationOnce(async () => {
+      const lockedOptions = removalOptions('git')
+      lockedOptions.sessions.mockResolvedValueOnce([session]).mockResolvedValueOnce([])
+      lockedOptions.close.mockImplementationOnce(async () => {
         entered()
-        return new Promise<boolean>((resolve) => {
+        await new Promise<void>((resolve) => {
           release = resolve
         })
       })
-      const removing = manager.removeWorktree(record.id, options)
+      const removing = manager.removeWorktree(record.id, lockedOptions)
       await ready
       const start = vi.fn()
       const creating = manager
         .withTerminalTarget({ projectPath: repo, workspaceId: workspace.id }, start)
         .catch((error) => error)
       expect(start).not.toHaveBeenCalled()
-      release(true)
+      release()
       await removing
       expect(await creating).toBeInstanceOf(Error)
       expect(start).not.toHaveBeenCalled()
       expect(manager.removing).toBe(false)
     }, 15000)
-    it('reports persistence partial success and requires force confirmation to delete a divergent branch', async () => {
+    it('reports persistence partial success, rejects stale checkout and deletes unmerged branches when unchanged', async () => {
       const first = await manager.createWorktree(input(repo))
       vi.spyOn(config, 'forgetWorktree').mockRejectedValueOnce(new Error('disk full'))
-      await expect(manager.removeWorktree(first.record.id, removalOptions())).rejects.toMatchObject(
-        {
-          code: 'CONFIG_PERSIST_FAILED',
-          details: { gitState: 'removed' },
+      expect(await manager.removeWorktree(first.record.id, removalOptions())).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'config_persist_failed',
+          directoryRemoved: true,
         },
-      )
+      })
       expect((await manager.scanWorktrees(repo)).entries[0].status).toBe('missing')
-      await manager.unlinkWorktree(first.record.id, removalOptions())
+      expect(config.snapshot().worktreeRecords).toContainEqual(first.record)
+
       const { record } = await manager.createWorktree(input(repo, 'unmerged'))
       await writeFile(join(record.path, 'new.txt'), 'work')
       await git(record.path, 'add', 'new.txt')
       await git(record.path, 'commit', '-m', 'unmerged change')
-      await git(repo, 'branch', 'saved-upstream', 'unmerged')
-      await git(repo, 'branch', '--set-upstream-to=saved-upstream', 'unmerged')
-      expect(await service.inspectBranchDeletion(repo, 'unmerged')).toMatchObject({ merged: true })
-      const options = { ...removalOptions(), deleteBranch: true }
-      await writeFile(join(record.path, 'unsaved.txt'), 'local file')
-      options.confirm.mockImplementationOnce(async () => {
-        await git(repo, 'branch', '-D', 'saved-upstream')
-        return true
+      const inspected = await manager.inspectRemoval(record.id, [])
+      expect(inspected).toMatchObject({ currentBranch: 'unmerged', branchMerged: false })
+      await git(record.path, 'commit', '--allow-empty', '-m', 'concurrent commit')
+      expect(
+        await manager.removeWorktree(record.id, {
+          ...removalOptions('git'),
+          expectedCheckout: inspected.checkout,
+        }),
+      ).toMatchObject({
+        removed: false,
+        failure: { kind: 'checkout_changed' },
       })
-      await expect(manager.removeWorktree(record.id, options)).rejects.toMatchObject({
-        code: 'REMOVAL_BLOCKED',
-      })
-      expect(await readFile(join(record.path, 'unsaved.txt'), 'utf8')).toBe('local file')
-      expect(await service.inspectBranchDeletion(repo, 'unmerged')).toMatchObject({ merged: false })
-      await rm(join(record.path, 'unsaved.txt'))
-      options.confirm.mockResolvedValueOnce(false)
-      expect(await manager.removeWorktree(record.id, options)).toMatchObject({ cancelled: true })
-      expect(options.confirm).toHaveBeenLastCalledWith(
-        expect.objectContaining({ currentBranch: 'unmerged', branchMerged: false }),
-        true,
-      )
       expect(await git(repo, 'branch', '--list', 'unmerged')).toContain('unmerged')
-      expect(config.snapshot().worktreeRecords).toEqual([record])
-      options.confirm.mockImplementationOnce(async () => {
-        await git(record.path, 'commit', '--allow-empty', '-m', 'concurrent commit')
-        return true
-      })
-      await expect(manager.removeWorktree(record.id, options)).rejects.toMatchObject({
-        code: 'REMOVAL_BLOCKED',
-      })
-      expect(await lstat(record.path)).toBeDefined()
-      expect(await manager.removeWorktree(record.id, options)).toMatchObject({
+      expect((await lstat(record.path)).isDirectory()).toBe(true)
+
+      const second = await manager.createWorktree(input(repo, 'unmerged-2'))
+      await git(second.record.path, 'commit', '--allow-empty', '-m', 'unmerged work')
+      const secondCheck = await manager.inspectRemoval(second.record.id, [])
+      expect(secondCheck.branchMerged).toBe(false)
+      expect(
+        await manager.removeWorktree(second.record.id, {
+          ...removalOptions('git'),
+          expectedCheckout: secondCheck.checkout,
+        }),
+      ).toMatchObject({
         removed: true,
         branchRetained: false,
       })
-      expect(await git(repo, 'branch', '--list', 'unmerged')).toBe('')
-      await expect(lstat(record.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await git(repo, 'branch', '--list', 'unmerged-2')).toBe('')
+      await expect(lstat(second.record.path)).rejects.toMatchObject({ code: 'ENOENT' })
+
+      // Branch merge state regressing from merged -> unmerged must not silently escalate to -D.
+      const third = await manager.createWorktree(input(repo, 'was-merged'))
+      await git(third.record.path, 'commit', '--allow-empty', '-m', 'work on branch')
+      await git(repo, 'branch', 'temp-upstream', 'was-merged')
+      await git(repo, 'branch', '--set-upstream-to=temp-upstream', 'was-merged')
+      const mergedCheck = await manager.inspectRemoval(third.record.id, [])
+      expect(mergedCheck.branchMerged).toBe(true)
+      await git(repo, 'branch', '-D', 'temp-upstream')
+      expect(
+        await manager.removeWorktree(third.record.id, {
+          ...removalOptions('git'),
+          expectedCheckout: mergedCheck.checkout,
+          expectedBranchMerged: true,
+        }),
+      ).toMatchObject({
+        removed: false,
+        failure: { kind: 'checkout_changed' },
+      })
+      expect(await git(repo, 'branch', '--list', 'was-merged')).toContain('was-merged')
+      expect((await lstat(third.record.path)).isDirectory()).toBe(true)
     }, 15000)
-    it('recovers after a Git remove error by checking actual disk and Git state', async () => {
+    it('rejects a switch to a different branch at the same commit before deleting the worktree', async () => {
+      const { record } = await manager.createWorktree(input(repo, 'branch-a'))
+      const { checkout } = await manager.inspectRemoval(record.id, [])
+      await git(record.path, 'switch', '-c', 'branch-b')
+      expect((await git(record.path, 'rev-parse', 'HEAD')).trim()).toBe(checkout?.head)
+      for (const strategy of ['git', 'physical'] as const) {
+        const options = removalOptions(strategy)
+        expect(
+          await manager.removeWorktree(record.id, { ...options, expectedCheckout: checkout }),
+        ).toMatchObject({ removed: false, failure: { kind: 'checkout_changed' } })
+        expect(options.close).not.toHaveBeenCalled()
+      }
+      expect((await lstat(record.path)).isDirectory()).toBe(true)
+      const rechecked = await manager.inspectRemoval(record.id, [])
+      const options = removalOptions()
+      options.releaseWatchers.mockImplementationOnce(async () => {
+        await git(record.path, 'switch', 'branch-a')
+      })
+      expect(
+        await manager.removeWorktree(record.id, {
+          ...options,
+          expectedCheckout: rechecked.checkout,
+        }),
+      ).toMatchObject({ removed: false, failure: { kind: 'checkout_changed' } })
+      expect((await lstat(record.path)).isDirectory()).toBe(true)
+      expect(await git(repo, 'branch', '--list', 'branch-b')).toContain('branch-b')
+    }, 15000)
+    it('recovers after a Git remove error by checking actual disk and Git state and supports broken-directory physical cleanup', async () => {
       const isolated = new GitService()
       const subject = new WorktreeManager(config, join(root, '.cota-dev', 'worktrees'), isolated)
       const { record } = await subject.createWorktree(input(repo))
@@ -530,12 +694,118 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       expect(config.snapshot().worktreeRecords).toEqual([])
       const next = await subject.createWorktree(input(repo, 'retained'))
       vi.spyOn(isolated, 'deleteBranch').mockRejectedValueOnce(new Error('branch locked'))
-      expect(
-        await subject.removeWorktree(next.record.id, { ...removalOptions(), deleteBranch: true }),
-      ).toMatchObject({ removed: true, branchRetained: true, warning: expect.any(String) })
+      expect(await subject.removeWorktree(next.record.id, removalOptions())).toMatchObject({
+        removed: true,
+        branchRetained: true,
+        warning: expect.any(String),
+      })
       expect(await git(repo, 'branch', '--list', 'retained')).toContain('retained')
       await expect(lstat(next.record.path)).rejects.toMatchObject({ code: 'ENOENT' })
+
+      // Force deletion can remove the directory even when its .git file is broken.
+      const broken = await subject.createWorktree(input(repo, 'broken-meta'))
+      await writeFile(join(broken.record.path, '.git'), 'gitdir: /missing/corrupt\n')
+      const brokenResult = await subject.removeWorktree(broken.record.id, removalOptions('git'))
+      expect(brokenResult).toMatchObject({
+        removed: false,
+        failure: {
+          kind: 'git_remove_failed',
+          canForceDelete: true,
+        },
+      })
+      expect(
+        await subject.removeWorktree(broken.record.id, {
+          ...removalOptions('physical'),
+          expectedFingerprint: brokenResult.failure!.snapshot!.fingerprint,
+        }),
+      ).toMatchObject({
+        removed: true,
+        strategy: 'physical',
+        branchRetained: false,
+      })
+      await expect(lstat(broken.record.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await service.listWorktrees(repo)).toHaveLength(1)
+      expect(await git(repo, 'branch', '--list', 'broken-meta')).toBe('')
     }, 15000)
+    it('does not offer force deletion or remove a branch when only Git registration remains', async () => {
+      const isolated = new GitService()
+      const subject = new WorktreeManager(config, join(root, '.cota-dev', 'worktrees'), isolated)
+      const { record } = await subject.createWorktree(input(repo))
+      const { checkout, snapshot } = await subject.inspectRemoval(record.id, [])
+      const remove = vi.spyOn(isolated, 'removeWorktree')
+      remove
+        .mockImplementationOnce(async () => {
+          await rm(record.path, { recursive: true })
+          throw new Error('Git registration cleanup failed')
+        })
+        .mockRejectedValueOnce(new Error('Git registration cleanup still failed'))
+
+      const result = await subject.removeWorktree(record.id, {
+        ...removalOptions('git'),
+        expectedCheckout: checkout,
+      })
+      expect(result).toMatchObject({
+        removed: false,
+        failure: { kind: 'git_remove_failed', directoryRemoved: true },
+      })
+      expect(result.failure?.canForceDelete).toBeFalsy()
+      for (const strategy of ['git', 'physical'] as const) {
+        const retry = await subject.removeWorktree(record.id, {
+          ...removalOptions(strategy),
+          expectedCheckout: checkout,
+          expectedFingerprint: snapshot!.fingerprint,
+        })
+        expect(retry).toMatchObject({
+          removed: false,
+          failure: { kind: 'hard_blocked', blockers: ['MISSING_OR_UNKNOWN_PATH'] },
+        })
+        expect(retry.failure?.canForceDelete).toBeFalsy()
+      }
+      expect(remove).toHaveBeenCalledTimes(2)
+      expect(config.snapshot().worktreeRecords).toContainEqual(record)
+      expect(await service.listWorktrees(repo)).toContainEqual(
+        expect.objectContaining({ path: record.path, prunable: true }),
+      )
+      expect(await git(repo, 'branch', '--list', 'feature/中文')).toContain('feature/中文')
+    }, 15000)
+    it.each(['preflight', 'verification'] as const)(
+      'does not offer force deletion when the directory disappears during %s',
+      async (stage) => {
+        const isolated = new GitService()
+        const subject = new WorktreeManager(config, join(root, '.cota-dev', 'worktrees'), isolated)
+        const { record } = await subject.createWorktree(input(repo))
+        const { checkout } = await subject.inspectRemoval(record.id, [])
+        if (stage === 'preflight') {
+          const requireRepository = isolated.requireRepository.bind(isolated)
+          vi.spyOn(isolated, 'requireRepository').mockImplementation(async (path) => {
+            if (path === record.path) await rm(path, { recursive: true })
+            return requireRepository(path)
+          })
+        } else {
+          vi.spyOn(isolated, 'removeWorktree').mockImplementationOnce(() => {
+            const listWorktrees = isolated.listWorktrees.bind(isolated)
+            vi.spyOn(isolated, 'listWorktrees').mockImplementationOnce(async (path) => {
+              // The post-delete existence check has already completed at this point.
+              await rm(record.path, { recursive: true })
+              return listWorktrees(path)
+            })
+            return Promise.reject(new Error('Git remove failed'))
+          })
+        }
+        const result = await subject.removeWorktree(record.id, {
+          ...removalOptions('git'),
+          expectedCheckout: checkout,
+        })
+        expect(result).toMatchObject({
+          removed: false,
+          failure: { kind: 'hard_blocked', blockers: ['MISSING_OR_UNKNOWN_PATH'] },
+        })
+        expect(result.failure?.canForceDelete).toBeFalsy()
+        expect(config.snapshot().worktreeRecords).toContainEqual(record)
+        expect(await git(repo, 'branch', '--list', 'feature/中文')).toContain('feature/中文')
+      },
+      15000,
+    )
     it('keeps registry and diagnostic states on read failures, external entries and Host identity conflicts', async () => {
       const { record, workspace } = await manager.createWorktree(input(repo))
       const external = join(root, 'external')

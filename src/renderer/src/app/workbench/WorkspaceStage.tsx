@@ -45,7 +45,6 @@ export function WorkspaceStage({
       openProject: currentState.openProject,
       removingWorkspace: currentState.removingWorkspace,
       creatingWorktree: currentState.creatingWorktree,
-      removeWorkspace: currentState.removeWorkspace,
       refreshWorktrees: currentState.refreshWorktrees,
       newTerminal: currentState.newTerminal,
       shortcuts: currentState.preferences.shortcuts,
@@ -98,7 +97,6 @@ export function WorkspaceStage({
           icon: 'unlink' as const,
           title: 'Worktree 目录已失效',
           description: activeRescanError || scanEntry?.error || 'Worktree 目录不存在或已取消登记。',
-          preferRescan: false,
         }
       : worktreeStatus === 'conflict'
         ? {
@@ -109,7 +107,6 @@ export function WorkspaceStage({
               activeRescanError ||
               scanEntry?.error ||
               '目标目录或仓库归属与登记不一致，无法直接删除。',
-            preferRescan: false,
           }
         : {
             tone: 'warning' as const,
@@ -117,7 +114,6 @@ export function WorkspaceStage({
             title: 'Worktree 暂时不可用',
             description:
               activeRescanError || scanEntry?.error || '暂时无法确认 Worktree 状态，请重新扫描。',
-            preferRescan: true,
           }
     : creationScanError
       ? {
@@ -125,7 +121,6 @@ export function WorkspaceStage({
           icon: 'alert' as const,
           title: 'Worktree 已创建，但状态扫描未完成',
           description: activeRescanError || creationScanError,
-          preferRescan: true,
         }
       : undefined
   const terminalEmpty = !!state.selectedProject && !currentTabs.length
@@ -269,7 +264,7 @@ export function WorkspaceStage({
             {worktreeIssue && activeWorkspace ? (
               <EmptyContent className="terminal-empty-actions flex-row justify-center gap-2">
                 <Button
-                  variant={worktreeIssue.preferRescan ? 'default' : 'outline'}
+                  variant="outline"
                   size="sm"
                   className="terminal-empty-rescan-worktree"
                   disabled={rescanning || !!state.removingWorkspace || state.creatingWorktree}
@@ -285,17 +280,6 @@ export function WorkspaceStage({
                   />
                   {rescanning ? '扫描中…' : '重新扫描'}
                 </Button>
-                {terminalWorktreeUnavailable && (
-                  <Button
-                    variant={worktreeIssue.preferRescan ? 'outline' : 'destructive'}
-                    size="sm"
-                    className="terminal-empty-remove-workspace"
-                    disabled={rescanning || !!state.removingWorkspace || state.creatingWorktree}
-                    onClick={() => void state.removeWorkspace(activeWorkspace.id, 'unlink')}
-                  >
-                    移除工作区
-                  </Button>
-                )}
               </EmptyContent>
             ) : (
               !worktreeTerminalLimitReached && (

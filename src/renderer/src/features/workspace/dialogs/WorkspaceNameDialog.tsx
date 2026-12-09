@@ -48,7 +48,6 @@ export function WorkspaceNameDialog({
       newWorkspace: currentState.newWorkspace,
       worktreeScans: currentState.worktreeScans,
       creatingWorktree: currentState.creatingWorktree,
-      removeWorktree: currentState.removeWorktree,
     })),
   )
   const [savingWorkspace, setSavingWorkspace] = useState(false)
@@ -237,34 +236,6 @@ export function WorkspaceNameDialog({
                     </Button>
                   </AlertAction>
                 </Alert>
-              )}
-              {(editingRecord.origin === 'linked' || editingScan?.status !== 'ready') && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="workspace-worktree-unlink self-start"
-                  disabled={
-                    checkingWorktree ||
-                    savingWorkspace ||
-                    !!state.removingWorkspace ||
-                    state.creatingWorktree
-                  }
-                  onClick={async () => {
-                    if (workspaceSavePending.current) return
-                    workspaceSavePending.current = true
-                    setSavingWorkspace(true)
-                    setWorkspaceSaveError(undefined)
-                    try {
-                      if (await state.removeWorktree(editingRecord.id, 'unlink')) onClose()
-                    } finally {
-                      workspaceSavePending.current = false
-                      setSavingWorkspace(false)
-                    }
-                  }}
-                >
-                  移除工作区
-                </Button>
               )}
             </section>
           )}

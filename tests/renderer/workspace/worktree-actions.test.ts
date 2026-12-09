@@ -1,14 +1,19 @@
 import { api } from './workspace.fixture'
 import { describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
-import type { CreateWorktreeResult, Result, WorktreeScan } from '../../../src/shared/contracts'
+import type {
+  CreateWorktreeResult,
+  Result,
+  WorktreeRemovalCheck,
+  WorktreeScan,
+} from '../../../src/shared/contracts'
 import { DEFAULT_CONFIG } from '../../../src/shared/contracts'
 import { currentWorkspace, useWorkspace } from '../../../src/renderer/src/state/workspace'
 import { useSourceControl } from '../../../src/renderer/src/state/source-control-store'
 
 import { managedWorktree, scanFor } from './worktree.fixture'
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 describe('Worktree transactions and recovery', () => {
   it('adopts only Main success once, prevents duplicate submission and retains Worktree after Shell failure', async () => {
@@ -264,7 +269,7 @@ describe('Worktree transactions and recovery', () => {
     expect(useWorkspace.getState().worktreeRemoval).toBeUndefined()
   })
 
-  it('blocks renaming a missing Worktree and removes only its Cota association', async () => {
+  it('blocks renaming and deleting a missing Worktree', async () => {
     const value = managedWorktree()
     const scan = scanFor(value)
     scan.entries[0].status = 'missing'
@@ -274,30 +279,34 @@ describe('Worktree transactions and recovery', () => {
       worktreeScans: { [value.record.projectPath]: scan },
     })
     vi.mocked(api.scanWorktrees).mockResolvedValue({ ok: true, value: scan })
-    vi.mocked(api.unlinkGitWorktree)
-      .mockResolvedValueOnce({ ok: false, error: '无法解除关联' })
-      .mockResolvedValueOnce({ ok: true, value: false })
-      .mockResolvedValueOnce({ ok: true, value: true })
-
-    const { renameWorkspace, removeWorkspace, removeWorktree } = useWorkspace.getState()
-    await expect(removeWorktree(value.record.id, 'unlink')).resolves.toBe(false)
+    vi.mocked(api.inspectWorktreeRemoval).mockResolvedValue({
+      ok: true,
+      value: {
+        allowed: false,
+        worktreeId: value.record.id,
+        worktreePath: value.record.path,
+        currentBranch: null,
+        checkout: null,
+        managed: false,
+        blockers: ['MISSING_OR_UNKNOWN_PATH'],
+        liveTerminalIds: [],
+      },
+    })
+    const state = useWorkspace.getState()
+    expect(state.renameWorkspace(value.workspace.id, 'new name')).toBe(false)
+    expect(await state.removeWorkspace(value.workspace.id)).toBe(false)
     expect(useWorkspace.getState().worktreeRemoval).toMatchObject({
       id: value.record.id,
-      mode: 'unlink',
-      outcome: { kind: 'error', message: '无法解除关联' },
+      phase: 'failed',
+      failure: { kind: 'hard_blocked' },
     })
-    expect(renameWorkspace(value.workspace.id, 'new name')).toBe(false)
-    expect(await removeWorkspace(value.workspace.id, 'unlink')).toBe(false)
-    expect(useWorkspace.getState().worktreeRemoval).toBeUndefined()
+    expect(await state.executeWorktreeRemoval('git')).toBe(false)
+    expect(await state.executeWorktreeRemoval('physical')).toBe(false)
     expect(useWorkspace.getState().workspaces).toEqual([value.workspace])
-    expect(await removeWorkspace(value.workspace.id, 'unlink')).toBe(true)
-    expect(useWorkspace.getState().workspaces).toEqual([])
-    expect(useWorkspace.getState().worktreeRecords).toEqual([])
-    expect(api.unlinkGitWorktree).toHaveBeenLastCalledWith(value.record.id)
     expect(api.removeGitWorktree).not.toHaveBeenCalled()
   })
 
-  it('keeps metadata on cancellation or deletion failure; only confirmed success removes it', async () => {
+  it('offers force deletion, requires a fresh start after expiration and reports a failed save', async () => {
     const value = managedWorktree()
     const local = {
       id: crypto.randomUUID(),
@@ -313,15 +322,110 @@ describe('Worktree transactions and recovery', () => {
       selectedWorkspaces: { [value.record.projectPath]: value.workspace.id },
     })
     vi.mocked(api.scanWorktrees).mockResolvedValue({ ok: true, value: scanFor(value) })
-    vi.mocked(api.removeGitWorktree).mockResolvedValueOnce({
-      ok: true,
-      value: { removed: false, cancelled: true, operationId: 'cancelled' },
+    const checkout = { branch: 'feature/a', head: 'a'.repeat(40) }
+    const dirtySnapshot = {
+      fingerprint: `git-v1:${'1'.repeat(64)}`,
+      ...checkout,
+      dirtyCount: 0,
+      untrackedCount: 1,
+      ignoredCount: 0,
+      entries: [{ path: 'draft.txt', kind: 'untracked' as const }],
+    }
+    const dirtyCheck: WorktreeRemovalCheck = {
+      allowed: false,
+      worktreeId: value.record.id,
+      worktreePath: value.record.path,
+      currentBranch: checkout.branch,
+      checkout,
+      branchMerged: true,
+      managed: true,
+      blockers: ['UNTRACKED_FILES'],
+      liveTerminalIds: [],
+      snapshot: dirtySnapshot,
+    }
+    vi.mocked(api.inspectWorktreeRemoval).mockResolvedValueOnce({ ok: true, value: dirtyCheck })
+
+    await useWorkspace.getState().removeWorkspace(value.workspace.id)
+    expect(useWorkspace.getState().worktreeRemoval).toMatchObject({
+      id: value.record.id,
+      phase: 'escalate',
+      snapshot: dirtySnapshot,
+      failure: { kind: 'dirty_worktree', canForceDelete: true },
     })
-    expect(await useWorkspace.getState().removeWorkspace(value.workspace.id)).toBe(false)
-    expect(useWorkspace.getState().worktreeRemoval).toBeUndefined()
+    expect(api.removeGitWorktree).not.toHaveBeenCalled()
     expect(useWorkspace.getState().workspaces).toEqual([local, value.workspace])
-    expect(currentWorkspace(useWorkspace.getState())).toEqual(value.workspace)
-    let failRemoval!: (result: Result<never>) => void
+
+    // Neither kind of expired confirmation can inspect or act again in the same dialog.
+    const refreshedSnapshot = {
+      ...dirtySnapshot,
+      fingerprint: `git-v1:${'2'.repeat(64)}`,
+      untrackedCount: 2,
+      entries: [
+        { path: 'draft.txt', kind: 'untracked' as const },
+        { path: 'new-file.txt', kind: 'untracked' as const },
+      ],
+    }
+    const state = useWorkspace.getState
+    for (const [index, kind] of (['snapshot_changed', 'checkout_changed'] as const).entries()) {
+      vi.mocked(api.removeGitWorktree).mockResolvedValueOnce({
+        ok: true,
+        value: {
+          removed: false,
+          strategy: 'physical',
+          operationId: 'op-stale',
+          failure: {
+            kind,
+            message: '删除确认已过期。',
+            snapshot: refreshedSnapshot,
+          },
+        },
+      })
+      expect(await state().executeWorktreeRemoval('physical')).toBe(false)
+      expect(api.removeGitWorktree).toHaveBeenLastCalledWith(value.record.id, {
+        strategy: 'physical',
+        expectedCheckout: checkout,
+        expectedBranchMerged: true,
+        expectedFingerprint: (index === 0 ? dirtySnapshot : refreshedSnapshot).fingerprint,
+      })
+      expect(state().worktreeRemoval).toMatchObject({
+        phase: 'failed',
+        check: undefined,
+        snapshot: undefined,
+        failure: { kind, message: expect.stringContaining('未执行删除') },
+      })
+      expect(await state().executeWorktreeRemoval('physical')).toBe(false)
+      await state().removeWorkspace(value.workspace.id)
+      expect(api.inspectWorktreeRemoval).toHaveBeenCalledTimes(index + 1)
+      expect(api.removeGitWorktree).toHaveBeenCalledTimes(index + 1)
+      expect(api.scanWorktrees).not.toHaveBeenCalled()
+      expect(state().workspaces).toEqual([local, value.workspace])
+
+      state().closeWorktreeRemoval()
+      vi.mocked(api.inspectWorktreeRemoval).mockResolvedValueOnce({
+        ok: true,
+        value: { ...dirtyCheck, snapshot: refreshedSnapshot },
+      })
+      await state().removeWorkspace(value.workspace.id)
+      expect(api.inspectWorktreeRemoval).toHaveBeenCalledTimes(index + 2)
+      expect(state().worktreeRemoval).toMatchObject({
+        phase: 'escalate',
+        snapshot: refreshedSnapshot,
+      })
+    }
+
+    // Persistence partial failure marks scan as missing and prevents duplicate in-flight submission.
+    let failRemoval!: (
+      result: Result<{
+        removed: boolean
+        strategy: 'physical'
+        operationId: string
+        failure: {
+          kind: 'config_persist_failed'
+          message: string
+          directoryRemoved: boolean
+        }
+      }>,
+    ) => void
     vi.mocked(api.removeGitWorktree).mockReturnValueOnce(
       new Promise((resolve) => (failRemoval = resolve)),
     )
@@ -331,27 +435,43 @@ describe('Worktree transactions and recovery', () => {
         finishScan = resolve
       }),
     )
-    const failedRemoval = useWorkspace.getState().removeWorkspace(value.workspace.id)
+    const failedRemoval = useWorkspace.getState().executeWorktreeRemoval('physical')
     expect(useWorkspace.getState().worktreeRemoval).toMatchObject({
       id: value.record.id,
-      mode: 'delete',
+      phase: 'executing',
+      executingAction: 'physical',
     })
-    expect(await useWorkspace.getState().removeWorkspace(value.workspace.id)).toBe(false)
-    expect(api.removeGitWorktree).toHaveBeenCalledTimes(2)
+    expect(await useWorkspace.getState().executeWorktreeRemoval('physical')).toBe(false)
+    expect(api.removeGitWorktree).toHaveBeenCalledTimes(3)
+    expect(api.removeGitWorktree).toHaveBeenLastCalledWith(value.record.id, {
+      strategy: 'physical',
+      expectedCheckout: checkout,
+      expectedBranchMerged: true,
+      expectedFingerprint: refreshedSnapshot.fingerprint,
+    })
     failRemoval({
-      ok: false,
-      error: '目录已删除，登记待修复；请重新扫描后手动取消关联。',
-      code: 'CONFIG_PERSIST_FAILED',
-      details: { gitState: 'removed' },
+      ok: true,
+      value: {
+        removed: false,
+        strategy: 'physical',
+        operationId: 'op-persist',
+        failure: {
+          kind: 'config_persist_failed',
+          message: '工作树目录已删除，但 Cota 未能保存工作区登记的变更。',
+          directoryRemoved: true,
+        },
+      },
     })
     await expect(failedRemoval).resolves.toBe(false)
-    expect(useWorkspace.getState().worktreeRemoval?.outcome).toEqual({
-      kind: 'error',
-      directoryRemoved: true,
-      message: '目录已删除，登记待修复；请重新扫描后手动取消关联。',
+    expect(useWorkspace.getState().worktreeRemoval).toMatchObject({
+      phase: 'failed',
+      failure: {
+        kind: 'config_persist_failed',
+        directoryRemoved: true,
+        operationId: 'op-persist',
+      },
     })
     expect(useWorkspace.getState().worktreeRecords).toEqual([value.record])
-    expect(currentWorkspace(useWorkspace.getState())).toEqual(value.workspace)
     const scanState = () => useWorkspace.getState().worktreeScans[value.record.projectPath]
     expect(scanState()?.entries[0].status).toBe('missing')
     finishScan({
@@ -364,25 +484,50 @@ describe('Worktree transactions and recovery', () => {
     })
     await vi.waitFor(() => expect(scanState()?.error).toBe('无法重新扫描'))
     expect(scanState()?.entries[0].status).toBe('missing')
+
+    expect(await state().executeWorktreeRemoval('physical')).toBe(false)
+    expect(state().workspaces).toEqual([local, value.workspace])
+    state().closeWorktreeRemoval()
+
+    // Clean success closes dialog automatically and emits a success toast.
+    const clean = managedWorktree()
+    useWorkspace.setState({
+      workspaces: [local, clean.workspace],
+      worktreeRecords: [clean.record],
+      selectedWorkspaces: { [clean.record.projectPath]: clean.workspace.id },
+    })
+    vi.mocked(api.inspectWorktreeRemoval).mockResolvedValueOnce({
+      ok: true,
+      value: {
+        allowed: true,
+        worktreeId: clean.record.id,
+        worktreePath: clean.record.path,
+        currentBranch: 'feature/clean',
+        checkout: { branch: 'feature/clean', head: 'b'.repeat(40) },
+        branchMerged: true,
+        managed: true,
+        blockers: [],
+        liveTerminalIds: [],
+      },
+    })
     vi.mocked(api.removeGitWorktree).mockResolvedValueOnce({
       ok: true,
-      value: { removed: true, operationId: 'removed', warning: 'branch retained' },
+      value: { removed: true, strategy: 'git', operationId: 'op-clean' },
     })
-    expect(await useWorkspace.getState().removeWorkspace(value.workspace.id)).toBe(true)
-    expect(api.removeGitWorktree).toHaveBeenLastCalledWith(value.record.id, true)
+    await useWorkspace.getState().openWorktreeRemoval(clean.record.id)
+    expect(await useWorkspace.getState().executeWorktreeRemoval('git')).toBe(true)
     expect(api.removeWorkspace).not.toHaveBeenCalled()
-    expect(useWorkspace.getState()).toMatchObject({
+    expect(state()).toMatchObject({
       workspaces: [local],
       worktreeRecords: [],
       selectedProject: undefined,
       selectedWorkspaces: {},
-      worktreeRemoval: {
-        id: value.record.id,
-        mode: 'delete',
-        outcome: { kind: 'warning', message: 'branch retained' },
-      },
+      worktreeRemoval: undefined,
       removingWorkspace: undefined,
     })
-    expect(currentWorkspace(useWorkspace.getState())).toBeUndefined()
+    expect(currentWorkspace(state())).toBeUndefined()
+    expect(toast.success).toHaveBeenLastCalledWith('已删除工作树', {
+      description: expect.stringContaining('feature/clean'),
+    })
   })
 })

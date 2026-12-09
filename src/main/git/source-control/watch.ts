@@ -1,7 +1,7 @@
 import { watch } from 'node:fs'
 import type { FSWatcher } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { join, normalize } from 'node:path'
+import { isAbsolute, join, normalize, relative, sep } from 'node:path'
 import type { GitWatchEvent } from '../../../shared/contracts'
 import type { GitBranchChange } from '../../../shared/git-branches'
 import { GitService } from '../worktrees/git'
@@ -279,6 +279,17 @@ export class SourceControlWatches {
 
   stop(value: unknown): void {
     this.subscriptions.get(terminalId(value))?.()
+  }
+
+  releasePath(directory: string): void {
+    const target = normalize(directory)
+    for (const [key, shared] of Array.from(this.watched.entries())) {
+      const [watchedPath] = JSON.parse(key) as [string, boolean]
+      const child = relative(target, normalize(watchedPath))
+      if (child === '' || (child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child))) {
+        for (const consumer of Array.from(shared.listeners)) consumer.fail()
+      }
+    }
   }
 
   close(): void {

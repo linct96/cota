@@ -71,7 +71,4 @@ export class WorktreeManager {
   removeWorktree(value: string, options: Parameters<WorktreeRemoval['removeWorktree']>[1]) {
     return this.removal.removeWorktree(value, options)
   }
-  unlinkWorktree(value: string, options: Parameters<WorktreeRemoval['unlinkWorktree']>[1]) {
-    return this.removal.unlinkWorktree(value, options)
-  }
 }

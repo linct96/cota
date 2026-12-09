@@ -7,7 +7,7 @@ import { vi } from 'vitest'
 import { gitEnvironment } from '../../src/main/git/worktrees/git'
 import { WorktreeManager } from '../../src/main/git/worktrees/manager'
 import { ConfigStore } from '../../src/main/settings/config-store'
-import type { TerminalSession } from '../../src/shared/contracts'
+import type { TerminalSession, WorktreeRemovalStrategy } from '../../src/shared/contracts'
 
 const execFileAsync = promisify(execFile)
 export const git = async (cwd: string, ...args: string[]) =>
@@ -24,11 +24,12 @@ export const input = (projectPath: string, branchName = 'feature/中文') => ({
   name: '功能 工作区',
   baseRef: 'main',
 })
-export const removalOptions = () => ({
-  deleteBranch: false,
+export const removalOptions = (strategy: WorktreeRemovalStrategy = 'git') => ({
+  strategy,
+  deleteBranch: true,
   sessions: vi.fn((): Promise<TerminalSession[]> => Promise.resolve([])),
   close: vi.fn(async (_id: string) => {}),
-  confirm: vi.fn((_check?: unknown, _force?: boolean) => Promise.resolve(true)),
+  releaseWatchers: vi.fn(),
 })
 export const init = async (path: string, committed = true) => {
   await mkdir(path, { recursive: true })

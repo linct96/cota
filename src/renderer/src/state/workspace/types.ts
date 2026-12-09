@@ -12,8 +12,11 @@ import type {
   Shortcut,
   TerminalSession,
   WorkspaceOpener,
-  WorktreeErrorCode,
   WorktreeRecord,
+  WorktreeRemovalCheck,
+  WorktreeRemovalFailure,
+  WorktreeRemovalSnapshot,
+  WorktreeRemovalStrategy,
   WorktreeScan,
 } from '../../../../shared/contracts'
 import type { GitDiffSelection } from '../../../../shared/source-control'
@@ -41,6 +44,19 @@ export interface TerminalTab {
   errorRead?: boolean
   startupCommand?: string
   closingStatus?: TerminalTab['status']
+}
+
+export interface WorktreeRemovalSession {
+  id: string
+  name?: string
+  path?: string
+  projectPath?: string
+  phase: 'inspecting' | 'confirm' | 'executing' | 'escalate' | 'failed' | 'warning'
+  executingAction?: WorktreeRemovalStrategy
+  check?: WorktreeRemovalCheck
+  snapshot?: WorktreeRemovalSnapshot
+  failure?: WorktreeRemovalFailure & { operationId?: string }
+  warning?: { message: string; operationId?: string }
 }
 
 export interface WorkspaceState {
@@ -75,15 +91,7 @@ export interface WorkspaceState {
   focusVersion: number
   worktreeRecords: WorktreeRecord[]
   worktreeScans: Partial<Record<string, WorktreeScan>>
-  worktreeRemoval?: {
-    id: string
-    mode: 'delete' | 'unlink'
-    path?: string
-    projectPath?: string
-    errorCode?: WorktreeErrorCode
-    operationId?: string
-    outcome?: { kind: 'error' | 'warning'; message: string; directoryRemoved?: boolean }
-  }
+  worktreeRemoval?: WorktreeRemovalSession
   terminalWorktreeErrorId?: string
   worktreeCreationScanError?: { workspaceId: string; projectPath: string; message: string }
   orphanSessions: TerminalSession[]
@@ -92,13 +100,15 @@ export interface WorkspaceState {
     input: CreateWorktreeRequest & { planId: string },
   ) => Promise<CreateWorktreeResult>
   refreshWorktrees: (path: string) => Promise<WorktreeScan | undefined>
-  removeWorktree: (id: string, mode: 'delete' | 'unlink') => Promise<boolean>
+  openWorktreeRemoval: (id: string) => Promise<void>
+  executeWorktreeRemoval: (strategy: WorktreeRemovalStrategy) => Promise<boolean>
+  closeWorktreeRemoval: () => void
   bootstrap: () => Promise<void>
   openProject: (groupId?: string) => Promise<void>
   selectProject: (path: string, workspaceId?: string) => Promise<boolean>
   newWorkspace: (path: string, name?: string) => Promise<boolean>
   renameWorkspace: (id: string, name: string) => boolean
-  removeWorkspace: (id: string, mode?: 'unlink') => Promise<boolean>
+  removeWorkspace: (id: string) => Promise<boolean>
   removeProject: (path: string) => Promise<boolean>
   newTerminal: (
     provider?: AgentProvider,

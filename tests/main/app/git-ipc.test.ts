@@ -15,7 +15,6 @@ describe('Git IPC trust boundaries', () => {
     'git:link-worktree',
     'git:inspect-removal',
     'git:remove-worktree',
-    'git:unlink-worktree',
     'workspace:path',
   ])('rejects untrusted frames before invoking %s', async (channel) => {
     const result = await mocks.handlers.get(channel)!({ ...event, senderFrame: {} }, path)

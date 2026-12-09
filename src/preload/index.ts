@@ -229,9 +229,7 @@ const api: DesktopAPI = {
   scanWorktrees: (path) => ipcRenderer.invoke('git:scan-worktrees', path),
   linkGitWorktree: (path, target) => ipcRenderer.invoke('git:link-worktree', path, target),
   inspectWorktreeRemoval: (id) => ipcRenderer.invoke('git:inspect-removal', id),
-  removeGitWorktree: (id, deleteBranch) =>
-    ipcRenderer.invoke('git:remove-worktree', id, deleteBranch),
-  unlinkGitWorktree: (id) => ipcRenderer.invoke('git:unlink-worktree', id),
+  removeGitWorktree: (id, request) => ipcRenderer.invoke('git:remove-worktree', id, request),
   worktreeSetupConfig: (path) => ipcRenderer.invoke('worktree-setup:config', path),
   saveWorktreeSetupConfig: (path, value) =>
     ipcRenderer.invoke('worktree-setup:save-config', path, value),

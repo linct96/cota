@@ -11,7 +11,7 @@ export interface ProjectSidebarActions {
   createGroup: (projectPath: string, trigger: HTMLElement | null) => void
   moveProject: (projectPath: string, groupId: string | null) => void
   removeProject: (projectPath: string) => void
-  removeWorkspace: (workspace: ProjectWorkspace, mode?: 'unlink') => void
+  removeWorkspace: (workspace: ProjectWorkspace) => void
   createWorktree: (projectPath: string) => void
   openProjectSettings: (projectPath: string) => void
 }

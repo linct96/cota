@@ -216,12 +216,10 @@ describe.skipIf(!gitAvailable)('Native worktree paths and setup', () => {
         )
         await expect(setup.start(target, rule)).rejects.toThrow('重复执行')
         expect((await manager.inspectRemoval(record.id, [])).blockers).toContain('INITIALIZING')
-        await expect(manager.removeWorktree(record.id, removalOptions())).rejects.toMatchObject({
-          code: 'REMOVAL_BLOCKED',
+        await expect(manager.removeWorktree(record.id, removalOptions())).resolves.toMatchObject({
+          removed: false,
+          failure: { kind: 'initializing' },
         })
-        await expect(manager.unlinkWorktree(record.id, removalOptions())).rejects.toThrow(
-          '工作树正在初始化',
-        )
         await setup.stop(target)
         expect((await setup.inspect(target)).run?.status).toBe('interrupted')
         expect(setup.running).toBe(false)

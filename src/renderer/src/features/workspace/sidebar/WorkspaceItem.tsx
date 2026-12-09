@@ -114,8 +114,6 @@ export const WorkspaceItem = memo(function WorkspaceItem({
   const isSelected = path === state.selectedProject && workspace.id === workspaceId
   const scanEntry = state.scanEntry
   const worktreeMissing = scanEntry?.status === 'missing'
-  const worktreeConflict = scanEntry?.status === 'conflict'
-  const worktreeUnlinkOnly = worktreeMissing || worktreeConflict
   const worktreeAbnormal = workspace.kind === 'git-worktree' && scanEntry?.status !== 'ready'
   const worktreeBadge =
     workspace.kind === 'git-worktree' ? worktreeStatusBadge(scanEntry) : undefined
@@ -266,30 +264,26 @@ export const WorkspaceItem = memo(function WorkspaceItem({
               </ContextMenuItem>
             </>
           )}
-          <ContextMenuItem
-            variant="destructive"
-            title={
-              worktreeUnlinkOnly || workspace.kind === 'git-worktree'
-                ? undefined
-                : state.canRemove
-                  ? '仅删除此工作区并结束其终端，不影响其他工作区或本地文件'
-                  : '每个项目至少保留一个基础工作区'
-            }
-            disabled={!state.canRemove || !!state.removingWorkspace || state.creatingWorktree}
-            className="workspace-delete-item"
-            onClick={() =>
-              actions.removeWorkspace(workspace, worktreeUnlinkOnly ? 'unlink' : undefined)
-            }
-          >
-            <Trash2 className="workspace-delete-icon" />
-            <span className="workspace-delete-label">
-              {worktreeUnlinkOnly
-                ? '移除工作区'
-                : workspace.kind === 'git-worktree'
-                  ? '删除工作树'
-                  : '删除工作区'}
-            </span>
-          </ContextMenuItem>
+          {!worktreeMissing && scanEntry?.status !== 'conflict' && (
+            <ContextMenuItem
+              variant="destructive"
+              title={
+                workspace.kind === 'git-worktree'
+                  ? undefined
+                  : state.canRemove
+                    ? '仅删除此工作区并结束其终端，不影响其他工作区或本地文件'
+                    : '每个项目至少保留一个基础工作区'
+              }
+              disabled={!state.canRemove || !!state.removingWorkspace || state.creatingWorktree}
+              className="workspace-delete-item"
+              onClick={() => actions.removeWorkspace(workspace)}
+            >
+              <Trash2 className="workspace-delete-icon" />
+              <span className="workspace-delete-label">
+                {workspace.kind === 'git-worktree' ? '删除工作树' : '删除工作区'}
+              </span>
+            </ContextMenuItem>
+          )}
         </ContextMenuGroup>
       </ContextMenuContent>
     </ContextMenu>

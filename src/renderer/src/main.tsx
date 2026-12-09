@@ -4,6 +4,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { createAppRouter } from './app/router'
 import { ConfirmationDialog } from './app/ConfirmationDialog'
 import { ExitOverlay } from './app/ExitOverlay'
+import { WorktreeRemovalDialog } from './features/workspace/dialogs/WorktreeRemovalDialog'
 import { Toaster } from './components/ui/sonner'
 import './styles.css'
 import { useWorkspace } from './state/workspace'
@@ -106,6 +107,7 @@ createRoot(document.getElementById('root')!).render(
   <>
     {/* Confirmation stays available when a route error replaces the application. */}
     <ConfirmationDialog />
+    <WorktreeRemovalDialog />
     <ExitOverlay />
     <Toaster
       closeButton

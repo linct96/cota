@@ -2,7 +2,7 @@ import { dialog, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { resolve } from 'node:path'
 import type {
-  ConfirmationNotice,
+  RemoveWorktreeRequest,
   WorkspaceLayout,
   WorkspaceTarget,
   WorktreeScan,
@@ -255,72 +255,64 @@ export function registerWorkspaceIPC(deps: {
   handle('git:inspect-removal', async (id: string) =>
     worktrees.inspectRemoval(id, await manager.request('list', [])),
   )
-  handle('git:remove-worktree', (id: string, deleteBranch: unknown) => {
+  handle('git:remove-worktree', (id: string, request?: unknown) => {
     assertLifecycle()
     if (lifecycle.closingTabs.size) throw new Error('终端正在关闭，请稍后再删除工作树。')
-    if (typeof deleteBranch !== 'boolean') throw new Error('删除分支参数无效。')
-    const terminals = terminalRemoval()
-    return git.withBranchInvalidation(
-      () =>
-        worktrees.removeWorktree(id, {
-          deleteBranch,
-          ...terminals,
-          confirm: (check, force) => {
-            const hasDirty = check.blockers.includes('DIRTY')
-            const hasUntracked = check.blockers.includes('UNTRACKED_FILES')
-            const hasIgnored = check.blockers.includes('IGNORED_CONTENT')
-            const hasUnmerged =
-              deleteBranch && Boolean(check.currentBranch) && check.branchMerged === false
-            const liveTerminals = check.liveTerminalIds.length
-            const notices: ConfirmationNotice[] = []
-            if (hasDirty && hasUntracked)
-              notices.push({ text: '有未提交修改和未跟踪文件', tone: 'warning' })
-            else if (hasDirty) notices.push({ text: '有未提交修改', tone: 'warning' })
-            else if (hasUntracked) notices.push({ text: '有未跟踪文件', tone: 'warning' })
-            if (hasIgnored) notices.push({ text: '将删除 Git 忽略的文件', tone: 'warning' })
-            if (hasUnmerged) notices.push({ text: '分支尚有未合并提交', tone: 'warning' })
-            if (liveTerminals > 0)
-              notices.push({ text: `将关闭 ${liveTerminals} 个运行中终端`, tone: 'neutral' })
-            const description = check.currentBranch
-              ? deleteBranch
-                ? '移除工作树目录、关联工作区及本地分支。'
-                : '移除工作树目录及关联工作区，保留本地分支。'
-              : '移除工作树目录及关联工作区。'
-            return renderer.confirm({
-              worktreeRemovalId: id,
-              title: '删除工作树？',
-              description,
-              confirmLabel: '删除',
-              confirmVariant: force ? 'destructive' : 'default',
-              detail: {
-                label: check.currentBranch || undefined,
-                path: check.worktreePath,
-              },
-              notices: notices.length ? notices : undefined,
-            })
-          },
-        }),
-      config.snapshot().worktreeRecords.find((record) => record.id === id)?.projectPath,
+    if (!request || typeof request !== 'object' || Array.isArray(request))
+      throw new Error('删除参数无效。')
+    const candidate = request as Record<string, unknown>
+    if (
+      candidate.strategy !== undefined &&
+      candidate.strategy !== 'git' &&
+      candidate.strategy !== 'physical'
     )
-  })
-  handle('git:unlink-worktree', (id: string) => {
-    assertLifecycle()
-    if (lifecycle.closingTabs.size) throw new Error('终端正在关闭，请稍后再移除关联。')
+      throw new Error('删除策略无效。')
+    const checkout: unknown = candidate.expectedCheckout
+    const checkoutObj =
+      checkout && typeof checkout === 'object' && !Array.isArray(checkout)
+        ? (checkout as Record<string, unknown>)
+        : undefined
+    if (
+      checkout !== null &&
+      (!checkoutObj ||
+        (checkoutObj.branch !== null &&
+          (typeof checkoutObj.branch !== 'string' || !checkoutObj.branch)) ||
+        typeof checkoutObj.head !== 'string' ||
+        !/^[\da-f]{40}([\da-f]{24})?$/.test(checkoutObj.head))
+    )
+      throw new Error('工作树分支或提交标识无效。')
+    if (
+      candidate.expectedBranchMerged !== undefined &&
+      typeof candidate.expectedBranchMerged !== 'boolean'
+    )
+      throw new Error('分支合并状态参数无效。')
+    if (
+      candidate.expectedFingerprint !== undefined &&
+      (typeof candidate.expectedFingerprint !== 'string' ||
+        !/^(?:git|dir)-v1:[\da-f]{64}$/.test(candidate.expectedFingerprint))
+    )
+      throw new Error('工作区快照指纹无效。')
+    const parsed: RemoveWorktreeRequest = {
+      strategy: candidate.strategy,
+      expectedCheckout: checkout as RemoveWorktreeRequest['expectedCheckout'],
+      expectedBranchMerged: candidate.expectedBranchMerged,
+      expectedFingerprint: candidate.expectedFingerprint,
+    }
     const terminals = terminalRemoval()
-    return git.withBranchInvalidation(
-      () =>
-        worktrees.unlinkWorktree(id, {
-          ...terminals,
-          confirm: () =>
-            renderer.confirm({
-              worktreeRemovalId: id,
-              title: '移除工作区',
-              description:
-                '将结束关联终端并从 Cota 移除工作区，不删除本地文件、Git 工作树登记或分支。',
-              confirmLabel: '移除',
-            }),
-        }),
-      config.snapshot().worktreeRecords.find((record) => record.id === id)?.projectPath,
+    return lifecycle.trackOperation(() =>
+      git.withBranchInvalidation(
+        () =>
+          worktrees.removeWorktree(id, {
+            strategy: parsed.strategy,
+            expectedCheckout: parsed.expectedCheckout,
+            expectedBranchMerged: parsed.expectedBranchMerged,
+            expectedFingerprint: parsed.expectedFingerprint,
+            deleteBranch: true,
+            releaseWatchers: (path) => git.releaseWatchPath(path),
+            ...terminals,
+          }),
+        config.snapshot().worktreeRecords.find((record) => record.id === id)?.projectPath,
+      ),
     )
   })
   handle('workspace:path', (target: WorkspaceTarget) =>

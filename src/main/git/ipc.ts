@@ -255,6 +255,7 @@ export function registerGitIPC(deps: {
     withBranchInvalidation,
     readHosting,
     invalidateProjects: (paths: string[]) => branches.invalidateProjects(paths),
+    releaseWatchPath: (path: string) => sourceControlWatches.releasePath(path),
     close() {
       sourceControlWatches.close()
       hostingGeneration++

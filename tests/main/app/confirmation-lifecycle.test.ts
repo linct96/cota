@@ -385,11 +385,14 @@ describe('renderer confirmation IPC', () => {
       ).toMatchObject({ ok: false, error: expect.stringContaining('正在关闭') })
       expect(await close()).toEqual({ ok: true, value: false })
       expect(await remove()).toEqual({ ok: true, value: false })
-      for (const channel of ['git:remove-worktree', 'git:unlink-worktree'])
-        expect(await mocks.handlers.get(channel)!(event, target.workspaceId, false)).toMatchObject({
-          ok: false,
-          error: expect.stringContaining('终端正在关闭'),
-        })
+      expect(
+        await mocks.handlers.get('git:remove-worktree')!(event, target.workspaceId, {
+          strategy: 'git',
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('终端正在关闭'),
+      })
     }
     mocks.needsCloseConfirmation.mockResolvedValue(true)
     const cancelled = close()

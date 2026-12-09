@@ -1,6 +1,13 @@
+import { createHash } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
-import { normalize } from 'node:path'
-import type { GitRepositoryInfo, GitWorktreeInfo, RemovalBlocker } from '../../../shared/contracts'
+import { isAbsolute, join, normalize } from 'node:path'
+import type {
+  GitRepositoryInfo,
+  GitWorktreeInfo,
+  RemovalBlocker,
+  WorktreeChangeEntry,
+  WorktreeRemovalSnapshot,
+} from '../../../shared/contracts'
 import { absolutePath, projectDirectory } from '../../validation'
 import { worktreeBranchSegment } from '../../../shared/worktree-names'
 
@@ -230,7 +237,17 @@ export class GitService {
     return output.split('\n').filter(Boolean)
   }
 
-  async removalBlockers(path: string): Promise<RemovalBlocker[]> {
+  async inspectRemovalSnapshot(
+    path: string,
+    branch: string | null = null,
+  ): Promise<{ blockers: RemovalBlocker[]; snapshot: WorktreeRemovalSnapshot }> {
+    let head: string | null = null
+    try {
+      head = line(await runGit(path, ['rev-parse', '--verify', 'HEAD']))
+    } catch (error) {
+      if (!exitedWith(error, 128) && !exitedWith(error, 1)) throw error
+    }
+
     const status = await runGit(path, [
       'status',
       '--porcelain=v1',
@@ -238,27 +255,89 @@ export class GitService {
       '--untracked-files=all',
       '--ignore-submodules=none',
     ])
-    const blockers: RemovalBlocker[] = []
-    const changes = status.split('\0').filter(Boolean)
-    if (changes.some((entry) => entry.startsWith('?? '))) blockers.push('UNTRACKED_FILES')
-    if (changes.some((entry) => !entry.startsWith('?? '))) blockers.push('DIRTY')
+    const dirtyPaths: string[] = []
+    const untrackedPaths: string[] = []
+    const tokens = status.split('\0')
+    for (let index = 0; index < tokens.length; index++) {
+      const token = tokens[index]
+      if (!token) continue
+      const xy = token.slice(0, 2)
+      const filePath = token.slice(3)
+      if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') index++
+      if (!filePath) continue
+      if (xy === '??') untrackedPaths.push(filePath)
+      else dirtyPaths.push(filePath)
+    }
+
     // Collapse ignored trees such as node_modules so their file lists do not exhaust Git's buffer.
-    if (
-      await runGit(path, [
-        'ls-files',
-        '--others',
-        '--ignored',
-        '--exclude-standard',
-        '--directory',
-        '--no-empty-directory',
-        '-z',
-      ])
-    )
-      blockers.push('IGNORED_CONTENT')
+    const ignored = await runGit(path, [
+      'ls-files',
+      '--others',
+      '--ignored',
+      '--exclude-standard',
+      '--directory',
+      '--no-empty-directory',
+      '-z',
+    ])
+    const ignoredPaths = ignored.split('\0').filter(Boolean)
+
     const submodules = await runGit(path, ['submodule', 'status', '--recursive'])
+    const blockers: RemovalBlocker[] = []
+    if (untrackedPaths.length) blockers.push('UNTRACKED_FILES')
+    if (dirtyPaths.length) blockers.push('DIRTY')
+    if (ignoredPaths.length) blockers.push('IGNORED_CONTENT')
     if (submodules.split('\n').some((entry) => entry && !entry.startsWith('-')))
       blockers.push('POPULATED_SUBMODULE')
-    return blockers
+
+    const hash = createHash('sha256')
+    hash.update(`branch:${branch ?? ''}\0head:${head ?? ''}\0`)
+    hash.update(`status:${status}\0ignored:${ignored}\0submodules:${submodules}\0`)
+
+    // Include index metadata so stage-only edits without worktree stat changes invalidate the fingerprint.
+    try {
+      const rawIndexPath = line(await runGit(path, ['rev-parse', '--git-path', 'index']))
+      const indexPath = isAbsolute(rawIndexPath) ? rawIndexPath : join(path, rawIndexPath)
+      const indexInfo = await lstat(indexPath)
+      hash.update(
+        `index:${indexInfo.ino}:${indexInfo.size}:${indexInfo.mtimeMs}:${indexInfo.ctimeMs}\0`,
+      )
+    } catch {
+      hash.update('index:missing\0')
+    }
+
+    const statTargets = [...new Set([...dirtyPaths, ...untrackedPaths, ...ignoredPaths])]
+    for (const entryPath of statTargets) {
+      const normalized = entryPath.replace(/\/+$/, '')
+      try {
+        const info = await lstat(join(path, normalized))
+        hash.update(
+          `file:${entryPath}:${info.mode}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}\0`,
+        )
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? 'ERR'
+        hash.update(`file:${entryPath}:${code}\0`)
+      }
+    }
+
+    const MAX_PREVIEW_ENTRIES = 20
+    const entries: WorktreeChangeEntry[] = [
+      ...dirtyPaths.map((entry): WorktreeChangeEntry => ({ path: entry, kind: 'dirty' })),
+      ...untrackedPaths.map((entry): WorktreeChangeEntry => ({ path: entry, kind: 'untracked' })),
+      ...ignoredPaths.map((entry): WorktreeChangeEntry => ({ path: entry, kind: 'ignored' })),
+    ].slice(0, MAX_PREVIEW_ENTRIES)
+
+    return {
+      blockers,
+      snapshot: {
+        fingerprint: `git-v1:${hash.digest('hex')}`,
+        head,
+        branch,
+        dirtyCount: dirtyPaths.length,
+        untrackedCount: untrackedPaths.length,
+        ignoredCount: ignoredPaths.length,
+        entries,
+      },
+    }
   }
 
   async inspectBranchDeletion(
@@ -293,8 +372,8 @@ export class GitService {
     }
   }
 
-  async removeWorktree(repoPath: string, path: string, force = false): Promise<void> {
-    await runGit(repoPath, ['worktree', 'remove', ...(force ? ['--force'] : []), '--', path], true)
+  async removeWorktree(repoPath: string, path: string): Promise<void> {
+    await runGit(repoPath, ['worktree', 'remove', '--', path], true)
   }
 
   async deleteBranch(
