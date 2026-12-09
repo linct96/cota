@@ -72,7 +72,6 @@ export interface WorkspaceState {
   receiveAgent: (event: AgentUpdate) => void
   setVisibleTerminal: (id?: string) => void
   activeTabs: Record<string, string>
-  lastClosedWorkspaceId?: string
   focusVersion: number
   worktreeRecords: WorktreeRecord[]
   worktreeScans: Partial<Record<string, WorktreeScan>>

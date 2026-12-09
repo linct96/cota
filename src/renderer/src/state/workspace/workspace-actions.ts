@@ -1,4 +1,5 @@
 import { toast } from 'sonner'
+import { useSourceControl } from '../source-control-store'
 import { pruneProjectGrouping } from '../../../../shared/project-groups'
 import { removeTerminalPanes } from '../../../../shared/terminal-layout'
 import { unwrap } from '../../../../shared/contracts'
@@ -102,6 +103,7 @@ export const createWorkspaceActions: StateCreator<
             ))
         )
           return false
+        const previousWorkspaceId = currentWorkspace(get())?.id
         set((state) => ({
           selectedProject: path,
           selectedWorkspaces: workspaceId
@@ -109,8 +111,12 @@ export const createWorkspaceActions: StateCreator<
             : state.selectedWorkspaces,
           focusVersion: state.focusVersion + 1,
         }))
-        if (workspaceId && !get().tabs.some((tab) => tab.workspaceId === workspaceId))
-          get().newTerminal()
+        if (
+          workspaceId &&
+          workspaceId !== previousWorkspaceId &&
+          !useSourceControl.getState().sessions[workspaceId]?.tabOrder.length
+        )
+          get().newTerminal(undefined, workspaceId)
         return true
       } catch (error) {
         console.error(error)

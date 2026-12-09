@@ -312,28 +312,36 @@ describe('Workspace creation and removal', () => {
     expect(useRightPanel.getState()).toEqual({ open: true, width: 420 })
   })
 
-  it('creates exactly one terminal when selecting an empty workspace and reuses existing terminals', async () => {
-    const store = () => useWorkspace.getState()
-    await store().openProject()
-    const path = store().selectedProject!
-    const first = store().workspaces[0]
-    useWorkspace.setState({ tabs: [], activeTabs: {} })
-    await store().newWorkspace(path)
-    const second = store().workspaces[1]
-    expect(store().tabs).toMatchObject([{ workspaceId: second.id, status: 'starting' }])
-    await Promise.all([
-      store().selectProject(path, first.id),
-      store().selectProject(path, first.id),
-    ])
+  it('opens one terminal only when switching to a workspace with no tabs', async () => {
+    const { store, path, initial, workspace: second } = await prepareTwoWorkspaces()
+    const firstId = initial.workspaceId
+    store().updateTab(initial.id, { status: 'running' })
+    await store().closeTab(initial.id)
+
+    const scm = useSourceControl.getState()
+    scm.openChanges(firstId)
+    const changes = useSourceControl.getState().sessions[firstId]
+    expect(changes?.tabOrder).toEqual(['changes'])
+    await store().selectProject(path, firstId)
+    expect(currentWorkspace(store())?.id).toBe(firstId)
+    expect(useSourceControl.getState().sessions[firstId]).toBe(changes)
+    expect(store().tabs).toMatchObject([{ workspaceId: second.id }])
+
+    store().closeWorkspaceTab(firstId, 'changes')
+    await store().selectProject(path, firstId)
+    expect(store().tabs).toMatchObject([{ workspaceId: second.id }])
+
+    await store().selectProject(path, second.id)
+    await Promise.all([store().selectProject(path, firstId), store().selectProject(path, firstId)])
     expect(store().tabs).toHaveLength(2)
     const tab = store().tabs[1]
-    expect(tab).toMatchObject({ workspaceId: first.id, status: 'starting' })
-    expect(store().activeTabs[first.id]).toBe(tab.id)
+    expect(tab).toMatchObject({ workspaceId: firstId, status: 'starting' })
+    expect(store().activeTabs[firstId]).toBe(tab.id)
     await store().selectProject(path, second.id)
     expect(store().tabs).toHaveLength(2)
-    await store().selectProject(path, first.id)
+    await store().selectProject(path, firstId)
     expect(store().tabs).toHaveLength(2)
-    expect(store().activeTabs[first.id]).toBe(tab.id)
+    expect(store().activeTabs[firstId]).toBe(tab.id)
   })
 
   it('creates and renames custom workspaces without changing another workspace or its terminals', async () => {

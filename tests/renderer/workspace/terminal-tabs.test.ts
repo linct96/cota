@@ -560,7 +560,7 @@ describe('Terminal tabs and split panes', () => {
     expect(session()!.preview).toBe(false)
   })
 
-  it('keeps non-terminal tabs available until the last workspace tab closes', async () => {
+  it('keeps the workspace selected and can open files and Git changes after all tabs close', async () => {
     const store = () => useWorkspace.getState()
     await store().openProject()
     const right = store().tabs[0]
@@ -579,7 +579,13 @@ describe('Terminal tabs and split panes', () => {
     expect(session()!.preview).toBe(true)
     store().closeWorkspaceTab(id, 'preview')
     expect(session()!.tabOrder).toEqual([])
-    expect(store().selectedProject).toBeUndefined()
+    expect(currentWorkspace(store())?.id).toBe(id)
+
+    store().openFile(id, 'new-preview.ts')
+    expect(session()).toMatchObject({ file: 'new-preview.ts', preview: true })
+    scm.openChanges(id)
+    expect(session()!.changesActive).toBe(true)
+    expect(store().tabs).toEqual([])
   })
 
   it('keeps the pre-close presentation until confirmation, then removes the tab before cleanup finishes', async () => {
@@ -607,14 +613,14 @@ describe('Terminal tabs and split panes', () => {
     onTerminal({ type: 'closing', id: tab.id, closing: true })
     expect(useWorkspace.getState().tabs).toEqual([])
     expect(useWorkspace.getState().activeTabs).toEqual({})
-    expect(useWorkspace.getState().selectedProject).toBeUndefined()
-    expect(currentWorkspace(useWorkspace.getState())).toBeUndefined()
+    expect(useWorkspace.getState().selectedProject).toBe(tab.projectPath)
+    expect(currentWorkspace(useWorkspace.getState())?.id).toBe(tab.workspaceId)
     expect(useWorkspace.getState().projects).toEqual([tab.projectPath])
-    expect(useWorkspace.getState().workspaces[0].id).toBe(tab.workspaceId)
     await useWorkspace.getState().closeTab(tab.id)
     expect(api.closeTerminal).toHaveBeenCalledOnce()
-    await useWorkspace.getState().selectProject(tab.projectPath, tab.workspaceId)
+    useWorkspace.getState().newTerminal()
     expect(useWorkspace.getState().tabs).toHaveLength(1)
+    expect(useWorkspace.getState().tabs[0]).toMatchObject({ workspaceId: tab.workspaceId })
     expect(useWorkspace.getState().tabs[0].id).not.toBe(tab.id)
     expect(currentWorkspace(useWorkspace.getState())?.id).toBe(tab.workspaceId)
     finish({ ok: true, value: true })

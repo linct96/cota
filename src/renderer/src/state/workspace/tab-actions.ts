@@ -48,11 +48,7 @@ export const createTabActions: StateCreator<
     reopenTab() {
       const state = get()
       if (state.removingWorkspace || state.creatingWorktree) return
-      const workspace =
-        currentWorkspace(state) ||
-        (!state.selectedProject
-          ? state.workspaces.find((entry) => entry.id === state.lastClosedWorkspaceId)
-          : undefined)
+      const workspace = currentWorkspace(state)
       if (!workspace) return
       const sourceControl = useSourceControl.getState()
       const session = sourceControl.sessions[workspace.id]
@@ -200,14 +196,7 @@ export const createTabActions: StateCreator<
       else if (key.startsWith('file:'))
         sourceControl.closePinnedFile(workspaceId, key.slice('file:'.length))
       else if (key === 'preview') sourceControl.closePreview(workspaceId)
-      if (!active) return
-      if (next) get().selectWorkspaceTab(workspaceId, next)
-      else if (currentWorkspace(get())?.id === workspaceId)
-        set((state) => ({
-          selectedProject: undefined,
-          lastClosedWorkspaceId: workspaceId,
-          focusVersion: state.focusVersion + 1,
-        }))
+      if (active && next) get().selectWorkspaceTab(workspaceId, next)
     },
 
     reorderTab(workspaceId, id, toIndex) {

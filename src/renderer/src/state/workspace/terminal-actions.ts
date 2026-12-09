@@ -338,10 +338,6 @@ export const createTerminalActions: StateCreator<
         const paneIndex = paneIds.indexOf(id)
         const nextPane = paneIds[paneIndex + 1] || paneIds[paneIndex - 1]
         nextTab = nextPane ? tabKey : adjacentWorkspaceTab(tab.workspaceId, tabKey)
-        const hasOtherTabs =
-          useSourceControl
-            .getState()
-            .sessions[tab.workspaceId]?.tabOrder.some((key) => key !== tabKey) || !!nextPane
         removed = true
         set((state) => {
           const tabs = state.tabs.filter((item) => item.id !== id)
@@ -356,14 +352,6 @@ export const createTerminalActions: StateCreator<
             activeTabs,
             maximizedTerminalId:
               state.maximizedTerminalId === id ? undefined : state.maximizedTerminalId,
-            selectedProject:
-              !hasOtherTabs && currentWorkspace(state)?.id === tab.workspaceId
-                ? undefined
-                : state.selectedProject,
-            lastClosedWorkspaceId:
-              !hasOtherTabs && currentWorkspace(state)?.id === tab.workspaceId
-                ? tab.workspaceId
-                : state.lastClosedWorkspaceId,
             focusVersion: state.focusVersion + 1,
           }
         })
@@ -395,10 +383,6 @@ export const createTerminalActions: StateCreator<
             activeTabs: tabs.some((item) => item.id === active)
               ? state.activeTabs
               : { ...state.activeTabs, [tab.workspaceId]: id },
-            selectedProject:
-              !state.selectedProject && state.focusVersion === removedFocusVersion
-                ? tab.projectPath
-                : state.selectedProject,
             focusVersion: state.focusVersion + 1,
           }
         })
