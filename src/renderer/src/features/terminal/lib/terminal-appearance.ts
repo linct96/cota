@@ -81,29 +81,38 @@ function automaticContrastRatio(background: string | undefined, dark: boolean): 
 }
 
 const SYSTEM_FONT_STACKS: Record<string, string> = {
-  darwin: "Menlo, Monaco, 'Courier New', monospace",
-  win32: "Consolas, 'Courier New', monospace",
+  darwin: "Menlo, Monaco, 'Courier New'",
+  win32: "Consolas, 'Courier New'",
 }
 
 function systemDefaultFontStack(): string {
-  return (
-    SYSTEM_FONT_STACKS[window.desktop.platform] ||
-    "'DejaVu Sans Mono', 'Liberation Mono', monospace"
-  )
+  return SYSTEM_FONT_STACKS[window.desktop.platform] || "'DejaVu Sans Mono', 'Liberation Mono'"
 }
 
-function buildTerminalFontFamily(fontFamily: string): string {
+function primaryFontFamily(fontFamily: string): string {
   const trimmed = fontFamily.trim()
   if (!trimmed || trimmed === SYSTEM_DEFAULT_TERMINAL_FONT) return systemDefaultFontStack()
-  if (trimmed.toLowerCase() === 'monospace') return 'monospace'
+  if (trimmed.toLowerCase() === 'monospace') return ''
   if (trimmed.includes(',') || /^['"]/.test(trimmed)) {
     const stack = `${trimmed}, monospace`
     const { style } = document.createElement('span')
     style.fontFamily = stack
     // An unclosed quote can swallow the fallback into the font name.
-    if (style.fontFamily.endsWith(', monospace')) return stack
+    if (style.fontFamily.endsWith(', monospace')) return trimmed
   }
-  return `"${trimmed.replace(/[\\"]/g, '\\$&')}", monospace`
+  return `"${trimmed.replace(/[\\"]/g, '\\$&')}"`
+}
+
+function buildTerminalFontFamily(fontFamily: string): string {
+  // Emoji must precede system fonts that claim the glyph but paint nothing.
+  return [
+    '"Cota Terminal Emoji"',
+    primaryFontFamily(fontFamily),
+    '"Cota Terminal Symbols"',
+    'monospace',
+  ]
+    .filter(Boolean)
+    .join(', ')
 }
 
 export function terminalAppearanceOptions(
@@ -140,6 +149,15 @@ export function installTerminalAppearance(
   let enabled = false
   let loading = false
   let disposed = false
+
+  // WebGL can cache blank glyphs before the browser loads a fallback face.
+  function refreshLoadedFonts(event: FontFaceSetLoadEvent) {
+    if (!event.fontfaces.some((face) => face.family.includes('Cota Terminal '))) return
+    terminal.clearTextureAtlas()
+    terminal.refresh(0, terminal.rows - 1)
+  }
+  document.fonts.addEventListener('loadingdone', refreshLoadedFonts)
+
   return {
     update(settings: TerminalAppearance, dark?: boolean) {
       if (disposed) return
@@ -183,6 +201,7 @@ export function installTerminalAppearance(
     },
     dispose() {
       disposed = true
+      document.fonts.removeEventListener('loadingdone', refreshLoadedFonts)
       ligatures?.dispose()
       ligatures = undefined
     },
