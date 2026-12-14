@@ -104,10 +104,13 @@ export function TerminalView({
     const scrolling = installTerminalScroll(terminal)
     const wheel = installTerminalWheel(terminal)
     let disposed = false
+    let replaying = false
+    let closing = false
     let pendingFit: Animation | undefined
     const viewportFit = {
       fit: () => {
-        if (disposed || !container?.clientWidth || !container.clientHeight) return false
+        if (disposed || replaying || closing || !container?.clientWidth || !container.clientHeight)
+          return false
         const expansion = container.closest('[data-pane-expanding]')?.getAnimations()[0]
         if (expansion) {
           // Keep the terminal grid stable until the surviving pane reaches its final size.
@@ -144,7 +147,6 @@ export function TerminalView({
     const stopTheme = observeDocumentTheme(updateAppearance)
     instance.current = { terminal, fit: viewportFit, renderer }
     let connected = false
-    let closing = false
     let restoreFocus = false
     let attachmentId: string | undefined
     let lostHost = false
@@ -204,6 +206,7 @@ export function TerminalView({
     const resetAttachment = () => {
       attachController?.abort()
       attachController = undefined
+      replaying = false
       connected = false
       attachmentId = undefined
       pending.length = 0
@@ -236,6 +239,7 @@ export function TerminalView({
               if (queued.attachmentId !== attachmentId) break
               apply(queued)
             }
+            fitAndResize()
           }
           if (restoreFocus && element?.clientWidth && document.activeElement === document.body)
             terminal.focus()
@@ -284,7 +288,13 @@ export function TerminalView({
       else if (connected) apply(event)
       else pending.push(event)
     })
-    const observer = new ResizeObserver(fitAndResize)
+    // Native window zoom emits a stream of intermediate sizes. A PTY resize can
+    // cause a TUI to erase its scrollback and redraw, so fit only the settled grid.
+    let fitTimer: ReturnType<typeof setTimeout> | undefined
+    const observer = new ResizeObserver(() => {
+      clearTimeout(fitTimer)
+      if (!disposed && !replaying) fitTimer = setTimeout(fitAndResize, 80)
+    })
     const showMouse = () => container?.classList.remove('terminal-mouse-hidden')
     const hideMouse = (event: KeyboardEvent) => {
       if (
@@ -364,11 +374,15 @@ export function TerminalView({
         await writeForAttach(terminal, '', controller.signal)
         if (!current()) return
         const offset = restoredOnce ? scrolling.offset : readingOffset.current
+        // Serialized cursor movements are relative to the Host's original grid.
+        replaying = true
         terminal.reset()
+        const restoreScroll = scrolling.prepareRestore(offset)
         terminal.resize(attached.cols, attached.rows)
         await writeForAttach(terminal, attached.snapshot, controller.signal)
         if (!current()) return
-        scrolling.restore(offset)
+        replaying = false
+        restoreScroll()
         restoredOnce = true
         connected = true
         setHasConnected(true)
@@ -391,7 +405,8 @@ export function TerminalView({
           if (!current()) return
           apply(event)
         }
-        syncSize()
+        // The Host already has attached.cols/rows. Only an actual change needs a resize.
+        fitAndResize()
       })().catch((error: unknown) => {
         if (current()) failAttachment(error, attachment, attaching)
       })
@@ -470,6 +485,7 @@ export function TerminalView({
       scrolling.dispose()
       if (container) container.inert = false
       observer.disconnect()
+      clearTimeout(fitTimer)
       container?.removeEventListener('keydown', hideMouse, true)
       container?.removeEventListener('pointermove', showMouse)
       container?.removeEventListener('pointerleave', showMouse)
@@ -511,20 +527,10 @@ export function TerminalView({
     const frame = requestAnimationFrame(() => {
       const current = instance.current
       if (!current || !host.current?.clientWidth) return
-      const fitted = current.fit.fit()
+      current.fit.fit()
       // Preserve keyboard navigation and async tab closure without blocking pointer selection.
       if (!document.activeElement?.matches('[role="tab"]:focus-visible, .terminal-tab-list'))
         current.terminal.focus()
-      if (
-        fitted &&
-        !current.terminal.options.disableStdin &&
-        useWorkspace.getState().tabs.find((item) => item.id === id)?.status === 'running'
-      ) {
-        void window.desktop
-          .resizeTerminal(id, current.terminal.cols, current.terminal.rows)
-          .then(unwrap)
-          .catch(console.error)
-      }
     })
     return () => cancelAnimationFrame(frame)
   }, [focused, id, focusVersion, viewRevision])

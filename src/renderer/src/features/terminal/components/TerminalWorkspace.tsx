@@ -292,6 +292,7 @@ function PaneSplit({
     <ResizablePanelGroup
       id={`terminal-split-${node.id}`}
       orientation={node.direction}
+      resizePreviewMode="separator"
       className="terminal-split-group min-h-0 min-w-0"
       disabled={!!maximizedId}
       style={maximizedId ? { position: 'static', overflow: 'visible' } : undefined}

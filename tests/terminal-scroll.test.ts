@@ -162,7 +162,14 @@ it('lets newer input win over a pending redraw and restores a saved snapshot off
   cleanup.push(scrolling.dispose)
   const offset = scrolling.offset
   terminal.scrollToBottom()
-  scrolling.restore(offset)
+  scrolling.prepareRestore(offset)()
+  expect(terminal.buffer.active.viewportY).toBe(5)
+  scrolling.prepareRestore(undefined)()
+  expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY)
+  const restore = scrolling.prepareRestore(undefined)
+  element.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }))
+  terminal.scrollToLine(5)
+  restore()
   expect(terminal.buffer.active.viewportY).toBe(5)
 
   await write(terminal, '\x1b[3J\x1b[H\x1b[2J')

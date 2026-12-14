@@ -204,9 +204,12 @@ export function installTerminalScroll(terminal: Terminal) {
         ? buffer.baseY - buffer.viewportY
         : undefined
     },
-    restore(offset: number | undefined) {
-      if (offset !== undefined && normal()) {
-        scroll(terminal.buffer.active.baseY - offset)
+    prepareRestore(offset: number | undefined) {
+      const beforeReplay = revision
+      return () => {
+        // Initial attach follows the live prompt. Never override input during replay.
+        if (disposed || !normal() || revision !== beforeReplay) return
+        scroll(terminal.buffer.active.baseY - (offset ?? 0))
         sample()
       }
     },
