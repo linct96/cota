@@ -84,6 +84,14 @@ export class WorktreeRemoval {
     return record
   }
 
+  private inspectBranchDeletion(record: WorktreeRecord, branch: string) {
+    const baseBranch =
+      record.origin === 'created' && branch === record.initialBranch && record.baseRef !== 'HEAD'
+        ? record.baseRef
+        : undefined
+    return this.access.git.inspectBranchDeletion(record.projectPath, branch, baseBranch)
+  }
+
   private relatedSessions(record: WorktreeRecord, sessions: TerminalSession[]): TerminalSession[] {
     return sessions.filter((session) => {
       const child = relative(record.path, session.cwd)
@@ -267,10 +275,7 @@ export class WorktreeRemoval {
       }
       if (currentBranch) {
         try {
-          const branch = await this.access.git.inspectBranchDeletion(
-            record.projectPath,
-            currentBranch,
-          )
+          const branch = await this.inspectBranchDeletion(record, currentBranch)
           if (branch.head === checkout?.head) branchMerged = branch.merged
         } catch {
           // Branch metadata is advisory during inspection.
@@ -471,18 +476,15 @@ export class WorktreeRemoval {
         }
 
         const currentBranch = initialCheckout?.branch ?? null
-        let branch: { head: string; merged: boolean } | undefined
         if (deleteBranch && currentBranch) {
-          try {
-            branch = await this.access.git.inspectBranchDeletion(record.projectPath, currentBranch)
-          } catch {
-            branch = undefined
-          }
+          const branch = await this.inspectBranchDeletion(record, currentBranch).catch(
+            () => undefined,
+          )
           if (options.expectedBranchMerged === true && branch?.merged === false) {
             return fail({
               kind: 'checkout_changed',
               message:
-                '主分支或上游引用已变化，当前本地分支现包含未合并提交，未执行删除。请重新检查后确认。',
+                '合并基准已变化，当前本地分支现包含未合并提交，未执行删除。请重新检查后确认。',
             })
           }
         }
@@ -723,15 +725,9 @@ export class WorktreeRemoval {
 
         stage = 'branch'
         if (deleteBranch && currentBranch) {
-          let latestBranch: { head: string; merged: boolean } | undefined
-          try {
-            latestBranch = await this.access.git.inspectBranchDeletion(
-              record.projectPath,
-              currentBranch,
-            )
-          } catch {
-            latestBranch = undefined
-          }
+          const latestBranch = await this.inspectBranchDeletion(record, currentBranch).catch(
+            () => undefined,
+          )
           if (!latestBranch) {
             return {
               removed: true,
@@ -765,6 +761,7 @@ export class WorktreeRemoval {
               currentBranch,
               !latestBranch.merged,
               latestBranch.head,
+              latestBranch.localBase,
             )
           } catch {
             return {

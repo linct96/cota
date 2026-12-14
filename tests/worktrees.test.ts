@@ -651,6 +651,30 @@ describe.skipIf(!gitAvailable)('Worktree integration (requires Git)', () => {
       expect(await git(repo, 'branch', '--list', 'was-merged')).toContain('was-merged')
       expect((await lstat(third.record.path)).isDirectory()).toBe(true)
     }, 15000)
+    it('checks and safely deletes the original branch against its creation base, not project HEAD', async () => {
+      await git(repo, 'branch', 'dev')
+      const { record } = await manager.createWorktree({ ...input(repo), baseRef: 'dev' })
+      await git(record.path, 'commit', '--allow-empty', '-m', 'work')
+      const branch = record.initialBranch!
+      await git(repo, 'branch', '-f', 'dev', branch)
+      expect((await manager.inspectRemoval(record.id, [])).branchMerged).toBe(true)
+      expect(
+        await git(record.path, 'for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`),
+      ).toBe('\n')
+
+      await git(record.path, 'switch', '-c', 'unrelated')
+      expect((await manager.inspectRemoval(record.id, [])).branchMerged).toBe(false)
+      await git(record.path, 'switch', branch)
+      const check = await manager.inspectRemoval(record.id, [])
+      expect(
+        await manager.removeWorktree(record.id, {
+          ...removalOptions(),
+          expectedCheckout: check.checkout,
+          expectedBranchMerged: true,
+        }),
+      ).toMatchObject({ removed: true, branchRetained: false })
+      expect(await git(repo, 'branch', '--list', branch)).toBe('')
+    })
     it('rejects a switch to a different branch at the same commit before deleting the worktree', async () => {
       const { record } = await manager.createWorktree(input(repo, 'branch-a'))
       const { checkout } = await manager.inspectRemoval(record.id, [])

@@ -343,11 +343,13 @@ export class GitService {
   async inspectBranchDeletion(
     repoPath: string,
     branch: string,
-  ): Promise<{ head: string; merged: boolean }> {
+    baseBranch?: string,
+  ): Promise<{ head: string; merged: boolean; localBase?: string }> {
     const ref = `refs/heads/${branch}`
     const head = line(await runGit(repoPath, ['rev-parse', '--verify', '--end-of-options', ref]))
     const upstream = line(await runGit(repoPath, ['for-each-ref', '--format=%(upstream)', ref]))
     let base = 'HEAD'
+    let localBase: string | undefined
     if (upstream) {
       try {
         base = line(
@@ -362,10 +364,20 @@ export class GitService {
       } catch (error) {
         if (!exitedWith(error, 1)) throw error
       }
+    } else if (baseBranch) {
+      const candidate = `refs/heads/${baseBranch}`
+      try {
+        // Only accept an exact local branch, not a tag or revision expression.
+        await runGit(repoPath, ['show-ref', '--verify', '--quiet', candidate])
+        localBase = candidate
+        base = candidate
+      } catch (error) {
+        if (!exitedWith(error, 1)) throw error
+      }
     }
     try {
       await runGit(repoPath, ['merge-base', '--is-ancestor', head, base])
-      return { head, merged: true }
+      return { head, merged: true, localBase }
     } catch (error) {
       if (exitedWith(error, 1)) return { head, merged: false }
       throw error
@@ -381,6 +393,7 @@ export class GitService {
     branch: string,
     force: boolean,
     expectedHead: string,
+    localBase?: string,
   ): Promise<void> {
     if (branch.startsWith('-') || /[\0\r\n]/.test(branch))
       throw new WorktreeError('INVALID_BRANCH_NAME', '分支名称无效。')
@@ -390,7 +403,11 @@ export class GitService {
     )
     if (head !== expectedHead)
       throw new WorktreeError('REMOVAL_BLOCKED', '分支提交已改变，分支已保留。')
-    await runGit(repoPath, ['branch', force ? '-D' : '-d', '--', branch], true)
+    // Make Git's own -d check use the same base without persisting a tracking branch.
+    const config = localBase
+      ? ['-c', `branch.${branch}.remote=.`, '-c', `branch.${branch}.merge=${localBase}`]
+      : []
+    await runGit(repoPath, [...config, 'branch', force ? '-D' : '-d', '--', branch], true)
   }
 
   async addWorktree(
