@@ -292,7 +292,13 @@ describe('renderer confirmation IPC', () => {
     let finishSave!: () => void
     mocks.saveLayout.mockReturnValueOnce(new Promise<void>((resolve) => (finishSave = resolve)))
     expect(await respond(id, layout)).toMatchObject({ ok: true })
-    await vi.waitFor(() => expect(mocks.saveLayout).toHaveBeenCalledExactlyOnceWith(layout))
+    await vi.waitFor(() =>
+      expect(mocks.saveLayout).toHaveBeenCalledExactlyOnceWith(layout, {
+        width: 1240,
+        height: 800,
+        maximized: true,
+      }),
+    )
     expect(await respond(id, layout)).toMatchObject({ ok: false })
     expect(mocks.detachAll).not.toHaveBeenCalled()
     finishSave()

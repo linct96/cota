@@ -240,6 +240,7 @@ if (!app.requestSingleInstanceLock()) {
         })
       const desktop = createAppWindow({
         appName,
+        windowState: config.windowState,
         preferences: config.snapshot().preferences,
         lifecycle,
         rendererUnavailable: () => {
@@ -284,7 +285,14 @@ if (!app.requestSingleInstanceLock()) {
         updateWindowBackground: desktop.updateBackground,
         updateMenu,
       })
-      registerWorkspaceIPC({ ...common, worktreeSetups, git, getWindow, warning })
+      registerWorkspaceIPC({
+        ...common,
+        worktreeSetups,
+        git,
+        getWindow,
+        warning,
+        initialBoundsReady: desktop.initialBoundsReady,
+      })
       desktopNotifications.registerIPC(handle)
       desktop.registerIPC(handle, trusted)
       handle('app:confirm-response', (id: unknown, confirmed: unknown) =>

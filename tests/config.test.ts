@@ -795,8 +795,12 @@ describe('local JSON configuration', () => {
     }
     const configBefore = await readFile(file, 'utf8')
     await store.saveLayout(layout)
+    const windowState = { width: 1240, height: 800, maximized: true }
+    await store.saveLayout(undefined, windowState)
     expect(await readFile(file, 'utf8')).toBe(configBefore)
-    expect((await new ConfigStore(file, workspaceFile).load()).config.layout).toEqual(layout)
+    const restored = new ConfigStore(file, workspaceFile)
+    expect((await restored.load()).config.layout).toEqual(layout)
+    expect(restored.windowState).toEqual(windowState)
     const before = await readFile(workspaceFile, 'utf8')
     await expect(
       store.saveLayout({ ...layout, tabs: [{ ...tab, workspaceId: randomUUID() }] }),

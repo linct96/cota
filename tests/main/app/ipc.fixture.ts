@@ -196,6 +196,8 @@ vi.mock('electron', () => ({
     loadURL = mocks.loadRenderer
     isDestroyed = () => false
     isMinimized = () => false
+    getNormalBounds = () => ({ width: 1240, height: 800 })
+    isMaximized = () => true
     show = vi.fn()
     focus = vi.fn()
     isFocused = () => mocks.windowFocused
@@ -228,6 +230,7 @@ vi.mock('electron', () => ({
     on: (channel: string, listener: (event: unknown) => void) =>
       mocks.ipcEvents.set(channel, listener),
   },
+  screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 900 } }) },
   nativeTheme: { on: vi.fn() },
   systemPreferences: { registerDefaults: vi.fn() },
   powerMonitor: { on: vi.fn() },

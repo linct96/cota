@@ -38,7 +38,15 @@ import type { ConfigFile } from './config-settings'
 
 const MAX_PROJECTS = 20
 
+const windowStateSchema = z.object({
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  maximized: z.boolean(),
+})
+export type WindowState = z.infer<typeof windowStateSchema>
+
 export interface WorkspaceStateFile {
+  windowState?: WindowState
   worktree: WorktreeRecord[]
   layout?: WorkspaceLayout
 }
@@ -76,6 +84,11 @@ export class ConfigStore {
   private loadError?: string
   private workspaceLoadError?: string
   private workspaceDirty = false
+  private savedWindowState?: WindowState
+
+  get windowState(): WindowState | undefined {
+    return this.savedWindowState
+  }
 
   constructor(
     private readonly file: string,
@@ -119,7 +132,8 @@ export class ConfigStore {
       if (value !== undefined) {
         if (!value || typeof value !== 'object' || Array.isArray(value))
           throw new Error('工作区状态不是对象')
-        const { worktree, layout } = value as Record<keyof WorkspaceStateFile, unknown>
+        const { worktree, layout, windowState } = value as Record<keyof WorkspaceStateFile, unknown>
+        this.savedWindowState = windowStateSchema.safeParse(windowState).data
         const records = worktreeRecords(worktree)
         next.layout = layout === undefined ? undefined : workspaceLayout(layout, undefined, records)
         next.worktreeRecords = records
@@ -322,28 +336,34 @@ export class ConfigStore {
     })
   }
 
-  saveLayout(value: unknown): Promise<void> {
-    return this.update((config) => {
-      const next = workspaceLayout(value, config.projects, config.worktreeRecords)
-      for (const workspace of next.workspaces) {
-        const existing = config.layout?.workspaces.find((entry) => entry.id === workspace.id)
-        if (
-          existing &&
-          (workspace.kind !== existing.kind ||
-            workspace.projectPath !== existing.projectPath ||
-            workspace.worktreeId !== existing.worktreeId)
+  saveLayout(value: unknown, windowState?: WindowState): Promise<void> {
+    return this.update(
+      (config) => {
+        // Main can still capture window bounds when the renderer is unavailable.
+        if (value === undefined && windowState) return
+        const next = workspaceLayout(value, config.projects, config.worktreeRecords)
+        for (const workspace of next.workspaces) {
+          const existing = config.layout?.workspaces.find((entry) => entry.id === workspace.id)
+          if (
+            existing &&
+            (workspace.kind !== existing.kind ||
+              workspace.projectPath !== existing.projectPath ||
+              workspace.worktreeId !== existing.worktreeId)
+          )
+            throw new Error('不能通过布局保存更改工作区目录绑定。')
+          if (workspace.kind === 'git-worktree' && !existing)
+            throw new Error('请通过 Main 创建或重新关联 Git 工作区。')
+        }
+        // A renderer snapshot can be older than a workspace just added in Main.
+        const ids = new Set(next.workspaces.map((entry) => entry.id))
+        next.workspaces.push(
+          ...(config.layout?.workspaces.filter((entry) => !ids.has(entry.id)) || []),
         )
-          throw new Error('不能通过布局保存更改工作区目录绑定。')
-        if (workspace.kind === 'git-worktree' && !existing)
-          throw new Error('请通过 Main 创建或重新关联 Git 工作区。')
-      }
-      // A renderer snapshot can be older than a workspace just added in Main.
-      const ids = new Set(next.workspaces.map((entry) => entry.id))
-      next.workspaces.push(
-        ...(config.layout?.workspaces.filter((entry) => !ids.has(entry.id)) || []),
-      )
-      config.layout = workspaceLayout(next, config.projects, config.worktreeRecords)
-    }, 'workspace')
+        config.layout = workspaceLayout(next, config.projects, config.worktreeRecords)
+      },
+      'workspace',
+      windowState,
+    )
   }
 
   registerWorktree(record: WorktreeRecord, workspace?: ProjectWorkspace): Promise<void> {
@@ -452,6 +472,7 @@ export class ConfigStore {
   private update(
     change: (config: AppConfig) => void,
     force?: 'config' | 'workspace',
+    windowState?: WindowState,
   ): Promise<void> {
     const operation = this.queue.then(async () => {
       if (this.loadError) throw new Error(this.loadError)
@@ -468,12 +489,18 @@ export class ConfigStore {
       const adding = config.projects.length > previousConfig.projects.length
       const removing = config.projects.length < previousConfig.projects.length
       const writeWorkspace =
+        (windowState !== undefined && !isDeepStrictEqual(windowState, this.savedWindowState)) ||
         (force === 'workspace' && (this.workspaceDirty || !!this.workspaceLoadError)) ||
         !isDeepStrictEqual(layout, previousLayout) ||
         !isDeepStrictEqual(records, previousRecords)
       const saveWorkspace = async () => {
         if (this.workspaceLoadError) throw new Error(this.workspaceLoadError)
-        await writeJson(this.workspaceFile, { layout, worktree: records })
+        await writeJson(this.workspaceFile, {
+          layout,
+          worktree: records,
+          windowState: windowState ?? this.savedWindowState,
+        })
+        if (windowState) this.savedWindowState = windowState
       }
       if (writeWorkspace && !removing && this.workspaceLoadError)
         throw new Error(this.workspaceLoadError)

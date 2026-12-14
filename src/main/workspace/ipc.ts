@@ -31,6 +31,7 @@ export function registerWorkspaceIPC(deps: {
   renderer: AppRenderer
   getWindow: () => BrowserWindow | undefined
   warning: string | undefined
+  initialBoundsReady: Promise<void>
 }): void {
   const { handle, config, manager, worktrees, worktreeSetups, git, lifecycle, renderer } = deps
   const assertLifecycle = () => lifecycle.assertAvailable()
@@ -132,6 +133,7 @@ export function registerWorkspaceIPC(deps: {
         })
     }
     await manager.bootstrapRequest('setScrollback', [config.snapshot().preferences.scrollback])
+    await deps.initialBoundsReady
     const currentSessions = await manager.bootstrapRequest('list', [])
     const result = {
       config: config.snapshot(),

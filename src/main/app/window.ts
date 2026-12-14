@@ -1,5 +1,6 @@
-import { BrowserWindow, app, ipcMain, nativeTheme } from 'electron'
+import { BrowserWindow, app, ipcMain, nativeTheme, screen } from 'electron'
 import { join } from 'node:path'
+import type { WindowState } from '../settings/config-store'
 import type { Preferences } from '../../shared/contracts'
 import {
   darkThemeWindowBackground,
@@ -13,22 +14,26 @@ import type { AppLifecycle } from './lifecycle'
 
 export function createAppWindow(options: {
   appName: string
+  windowState?: WindowState
   preferences: Preferences
   lifecycle: AppLifecycle
   rendererUnavailable: () => void
 }) {
-  const { appName, preferences, lifecycle } = options
+  const { appName, preferences, lifecycle, windowState } = options
   let currentLightTheme: LightThemePreset = preferences.lightTheme
   let currentDarkTheme: DarkThemePreset = preferences.darkTheme
   const background = () =>
     nativeTheme.shouldUseDarkColors
       ? darkThemeWindowBackground(currentDarkTheme)
       : lightThemeWindowBackground(currentLightTheme)
+  const minWidth = 760
+  const minHeight = 480
+  const workArea = screen.getPrimaryDisplay().workAreaSize
   const window = new BrowserWindow({
-    width: 1180,
-    height: 780,
-    minWidth: 760,
-    minHeight: 480,
+    width: Math.max(minWidth, Math.min(windowState?.width ?? 1180, workArea.width)),
+    height: Math.max(minHeight, Math.min(windowState?.height ?? 780, workArea.height)),
+    minWidth,
+    minHeight,
     backgroundColor: background(),
     show: false,
     acceptFirstMouse: true,
@@ -108,7 +113,25 @@ export function createAppWindow(options: {
   })
   contents.on('render-process-gone', rendererUnavailable)
   contents.on('destroyed', rendererUnavailable)
-  window.once('ready-to-show', () => window.show())
+  // A restored TUI must not see the normal bounds before the maximized window.
+  const initialBoundsReady = new Promise<void>((resolve) => {
+    if (!windowState?.maximized) resolve()
+    window.once('ready-to-show', () => {
+      if (windowState?.maximized) {
+        window.maximize()
+        if (window.isMaximized()) resolve()
+        else {
+          // Some window managers ignore maximize or report it asynchronously.
+          const fallback = setTimeout(resolve, 1000)
+          window.once('maximize', () => {
+            clearTimeout(fallback)
+            resolve()
+          })
+        }
+      }
+      window.show()
+    })
+  })
   const updateBackground = (themes?: {
     lightTheme?: LightThemePreset
     darkTheme?: DarkThemePreset
@@ -121,6 +144,7 @@ export function createAppWindow(options: {
 
   return {
     window,
+    initialBoundsReady,
     updateBackground,
     setShortcuts(bindings: ShortcutBindings) {
       menuShortcuts = bindings

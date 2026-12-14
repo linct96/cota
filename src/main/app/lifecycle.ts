@@ -85,7 +85,13 @@ export class AppLifecycle {
       ? await this.dependencies.renderer.captureExitLayout()
       : undefined
     this.layoutSealed = true
-    if (layout !== undefined) await config?.saveLayout(layout)
+    if (config?.canSaveLayout) {
+      const window = this.dependencies.getWindow()
+      if (window && !window.isDestroyed()) {
+        const { width, height } = window.getNormalBounds()
+        await config.saveLayout(layout, { width, height, maximized: window.isMaximized() })
+      } else if (layout !== undefined) await config.saveLayout(layout)
+    }
     await config?.flush()
   }
 
