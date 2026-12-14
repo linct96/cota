@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { StableCellFitAddon } from '@/features/terminal/lib/terminal-stable-cell-fit-addon'
+import { enableTerminalUnicode } from '../../../../../shared/terminal-unicode'
 import { MAX_TERMINALS, unwrap } from '../../../../../shared/contracts'
 import type { TerminalEvent, TerminalHostEvent } from '../../../../../shared/contracts'
 import { useWorkspace } from '@/state/workspace'
@@ -94,10 +95,11 @@ export function TerminalView({
       fastScrollSensitivity: 5,
       macOptionIsMeta: false,
       macOptionClickForcesSelection: true,
-      allowProposedApi: false,
+      allowProposedApi: true,
       vtExtensions: { kittyKeyboard: true },
       ...terminalAppearanceOptions(useWorkspace.getState().preferences.terminalAppearance),
     })
+    enableTerminalUnicode(terminal)
     const fit = new StableCellFitAddon()
     terminal.loadAddon(fit)
     terminal.open(host.current!)

@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
+import { enableTerminalUnicode } from '../../../shared/terminal-unicode'
 import type { AgentProvider } from '../../../shared/contracts'
 import { AGENT_CLI_INSTALL_SCROLLBACK } from '../../../shared/agent-cli'
 import type {
@@ -62,6 +63,7 @@ export class AgentCliInstallTerminals {
       scrollback: AGENT_CLI_INSTALL_SCROLLBACK,
       allowProposedApi: true,
     })
+    enableTerminalUnicode(screen)
     const serializer = new SerializeAddon()
     screen.loadAddon(serializer)
     const job: Job = {

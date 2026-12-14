@@ -8,6 +8,7 @@ import {
   terminalAppearanceOptions,
 } from '@/features/terminal/lib/terminal-appearance'
 import { observeDocumentTheme } from '@/lib/theme'
+import { enableTerminalUnicode } from '../../../../../../shared/terminal-unicode'
 import { terminalAppearanceSchema } from '../../../../../../shared/terminal-appearance'
 import type { TerminalAppearance } from '../../../../../../shared/terminal-appearance'
 
@@ -29,6 +30,7 @@ export function TerminalAppearancePreview({ settings }: { settings: TerminalAppe
   useEffect(() => {
     const container = host.current!
     const terminal = new Terminal({
+      allowProposedApi: true,
       ...terminalAppearanceOptions(currentSettings()),
       cursorInactiveStyle: 'none',
       macOptionIsMeta: false,
@@ -36,6 +38,7 @@ export function TerminalAppearancePreview({ settings }: { settings: TerminalAppe
       scrollback: 1000,
       scrollbar: { showScrollbar: false },
     })
+    enableTerminalUnicode(terminal)
     const fit = new StableCellFitAddon()
     terminal.loadAddon(fit)
     terminal.open(container)

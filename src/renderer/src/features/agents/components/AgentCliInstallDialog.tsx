@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { XIcon } from 'lucide-react'
 import { Terminal } from '@xterm/xterm'
+import { enableTerminalUnicode } from '../../../../../shared/terminal-unicode'
 import { AGENT_PROVIDERS, unwrap } from '../../../../../shared/contracts'
 import type { AgentProvider } from '../../../../../shared/contracts'
 import { AGENT_CLI_INSTALL_SCROLLBACK } from '../../../../../shared/agent-cli'
@@ -40,11 +41,13 @@ function AgentCliInstallTerminal({
   useEffect(() => {
     const container = host.current!
     const terminal = new Terminal({
+      allowProposedApi: true,
       ...terminalAppearanceOptions(useWorkspace.getState().preferences.terminalAppearance),
       scrollback: AGENT_CLI_INSTALL_SCROLLBACK,
       cursorInactiveStyle: 'none',
       disableStdin: true,
     })
+    enableTerminalUnicode(terminal)
     const fit = new StableCellFitAddon()
     terminal.loadAddon(fit)
     terminal.open(container)

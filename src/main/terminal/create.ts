@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/headless'
 import { randomBytes } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 import { SerializeAddon } from '@xterm/addon-serialize'
+import { enableTerminalUnicode } from '../../shared/terminal-unicode'
 import { hostAgentCliCacheSchema } from '../../shared/agent-cli'
 import { prepareAgentShell } from '../agents/hooks/shell-integration'
 import { MAX_TERMINALS } from '../../shared/contracts'
@@ -78,6 +79,7 @@ export function createTerminal(
     allowProposedApi: true,
     vtExtensions: { kittyKeyboard: true },
   })
+  enableTerminalUnicode(screen)
   const serializer = new SerializeAddon()
   screen.loadAddon(serializer)
   const keyboard = createTerminalKeyboardState(screen.parser)
