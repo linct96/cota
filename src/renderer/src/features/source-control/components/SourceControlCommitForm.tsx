@@ -99,7 +99,7 @@ export function SourceControlCommitForm({
       const isPublish = !current.tracking
       const pushed = await mutate(
         current.tracking
-          ? { ...identity, action: 'push', tracking: current.tracking }
+          ? { ...identity, action: 'sync', tracking: current.tracking }
           : { ...identity, action: 'publish', remote: selectedRemote },
       )
       if (isMounted()) {

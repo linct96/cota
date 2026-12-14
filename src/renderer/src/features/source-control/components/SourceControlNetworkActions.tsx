@@ -102,7 +102,12 @@ export function SourceControlNetworkActions({
     if (action === 'publish')
       return mutate({ ...target, ...identity, action, remote: selectedRemote })
     if (status.tracking)
-      return mutate({ ...target, ...identity, action, tracking: status.tracking })
+      return mutate({
+        ...target,
+        ...identity,
+        action: action === 'push' ? 'sync' : action,
+        tracking: status.tracking,
+      })
   }
 
   return (
@@ -175,16 +180,6 @@ export function SourceControlNetworkActions({
                       )}
                     </span>
                   )}
-                {primary.action === 'push' && (primary.ahead ?? 0) > 0 && (
-                  <span className="source-control-push-count shrink-0 tabular-nums">
-                    {primary.ahead}
-                  </span>
-                )}
-                {primary.action === 'pull' && (primary.behind ?? 0) > 0 && (
-                  <span className="source-control-pull-count shrink-0 tabular-nums">
-                    {primary.behind}
-                  </span>
-                )}
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger

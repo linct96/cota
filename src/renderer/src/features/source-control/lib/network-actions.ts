@@ -99,9 +99,7 @@ export function resolveNetworkActions({
   const syncTitle =
     conflictOrMergeMessage('同步', mergePending, hasConflicts) ||
     trackingUnavailableReason ||
-    (status.ahead > 0 && status.behind > 0
-      ? `与 ${trackingRef} 同步（拉取并推送）`
-      : `与 ${trackingRef} 同步`)
+    `从 ${trackingRef} 拉取合并后推送`
 
   const pullTitle =
     conflictOrMergeMessage('拉取', mergePending, hasConflicts) ||
@@ -111,7 +109,7 @@ export function resolveNetworkActions({
   const pushTitle =
     conflictOrMergeMessage('推送', mergePending, hasConflicts) ||
     trackingUnavailableReason ||
-    `推送至 ${trackingRef}`
+    `先拉取合并，再推送至 ${trackingRef}`
 
   const publishTitle =
     conflictOrMergeMessage('发布', mergePending, hasConflicts) ||
@@ -132,8 +130,8 @@ export function resolveNetworkActions({
 
   const syncDescriptor: NetworkActionDescriptor = {
     action: 'sync',
-    label: '同步',
-    menuLabel: '同步',
+    label: '同步更改',
+    menuLabel: '同步更改',
     loadingLabel: '正在同步',
     disabled: syncDisabled,
     title: syncTitle,
@@ -181,9 +179,7 @@ export function resolveNetworkActions({
 
   let primary: NetworkActionDescriptor
   if (status.branch && hasTracking && trackingRemoteValid) {
-    if (status.ahead > 0 && status.behind === 0) primary = pushDescriptor
-    else if (status.behind > 0 && status.ahead === 0) primary = pullDescriptor
-    else primary = syncDescriptor
+    primary = syncDescriptor
   } else if (isUnpublishedBranch) {
     primary = publishDescriptor
   } else if (!blockedByMergeOrConflict && hasValidRemote) {
