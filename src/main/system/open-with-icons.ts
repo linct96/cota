@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
   isSystemFileManagerOpener,
+  MAC_OPENER_APPS,
   parseArguments,
   workspaceOpenerIconKey,
 } from '../../shared/open-with'
@@ -182,13 +183,8 @@ async function resolveDarwinAppBundle(
     }
   }
 
-  if (commandName === 'code') {
-    return findMacAppByName('Visual Studio Code.app')
-  }
-  if (commandName === 'zed' || commandName === 'zeditor') {
-    return findMacAppByName('Zed.app')
-  }
-  return undefined
+  const name = MAC_OPENER_APPS.get(commandName === 'zeditor' ? 'zed' : commandName)
+  return name ? findMacAppByName(name) : undefined
 }
 
 async function resolveWindowsExecutable(

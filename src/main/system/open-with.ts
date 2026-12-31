@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Preferences, WorkspaceOpener } from '../../shared/contracts'
-import { parseArguments, withSystemFileManager } from '../../shared/open-with'
+import { MAC_OPENER_APPS, parseArguments, withSystemFileManager } from '../../shared/open-with'
 import { findExecutable, loginShellEnvironment, resolveCommand } from './shell'
 import { projectDirectory, workspaceOpeners } from '../validation'
 
@@ -17,8 +17,8 @@ async function resolveOpener(opener: WorkspaceOpener, env: Record<string, string
       failure = error
     }
   }
-  if (process.platform === 'darwin' && ['code', 'zed'].includes(opener.command)) {
-    const name = opener.command === 'code' ? 'Visual Studio Code.app' : 'Zed.app'
+  const name = MAC_OPENER_APPS.get(opener.command)
+  if (process.platform === 'darwin' && name) {
     for (const root of ['/Applications', join(homedir(), 'Applications')]) {
       const application = join(root, name)
       if ((await stat(application).catch(() => undefined))?.isDirectory())

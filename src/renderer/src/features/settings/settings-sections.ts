@@ -108,7 +108,7 @@ export const SETTING_GROUPS: SettingGroup[] = [
         id: 'open-with',
         label: '打开方式',
         icon: AppWindow,
-        keywords: '应用程序 默认 编辑器 启动 参数 vscode cursor zed finder explorer open with',
+        keywords: '应用程序 默认 编辑器 启动 参数 vscode cursor zed winc finder explorer open with',
       },
     ],
   },

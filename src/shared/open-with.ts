@@ -21,7 +21,14 @@ export function workspaceOpenerIconKey(opener: WorkspaceOpenerIconInput): string
 export const PRESET_OPENERS: WorkspaceOpener[] = [
   { id: 'vscode', name: 'VS Code', command: 'code', arguments: '{path}' },
   { id: 'zed', name: 'Zed', command: 'zed', arguments: '{path}' },
+  { id: 'winc', name: 'Winc', command: 'winc', arguments: '{path}' },
 ]
+
+export const MAC_OPENER_APPS = new Map([
+  ['code', 'Visual Studio Code.app'],
+  ['zed', 'Zed.app'],
+  ['winc', 'winc.app'],
+])
 
 export function withSystemFileManager(
   openers: WorkspaceOpener[],
