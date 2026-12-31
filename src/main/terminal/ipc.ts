@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { ipcMain, shell } from 'electron'
 import type { AttachTerminal, CreateTerminal } from '../../shared/contracts'
 import type { ConfigStore } from '../settings/config-store'
 import type { AgentCliManagement } from '../agents/cli/management'
@@ -22,6 +22,12 @@ export function registerTerminalIPC(deps: {
   renderer: AppRenderer
 }): void {
   const { handle, trusted, config, manager, agentClis, worktrees, lifecycle, renderer } = deps
+  handle('terminal:open-link', async (value: unknown) => {
+    const url = typeof value === 'string' ? URL.parse(value) : null
+    if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+      throw new Error('终端链接无效。')
+    await shell.openExternal(url.href)
+  })
   handle('terminal:create', (input: unknown) => {
     if (!input || typeof input !== 'object') throw new Error('终端参数无效。')
     const value = input as CreateTerminal

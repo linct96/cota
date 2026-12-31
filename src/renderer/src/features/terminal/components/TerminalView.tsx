@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { StableCellFitAddon } from '@/features/terminal/lib/terminal-stable-cell-fit-addon'
 import { enableTerminalUnicode } from '../../../../../shared/terminal-unicode'
 import { MAX_TERMINALS, unwrap } from '../../../../../shared/contracts'
@@ -21,6 +22,12 @@ import {
   terminalAppearanceOptions,
 } from '@/features/terminal/lib/terminal-appearance'
 import { observeDocumentTheme } from '@/lib/theme'
+
+function openTerminalLink(event: MouseEvent, url: string) {
+  const modifier = window.desktop.platform === 'darwin' ? event.metaKey : event.ctrlKey
+  if (modifier && event.button === 0)
+    void window.desktop.openTerminalLink(url).then(unwrap).catch(console.error)
+}
 
 function writeForAttach(terminal: Terminal, data: string, signal: AbortSignal): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -89,6 +96,7 @@ export function TerminalView({
     const container = host.current
     const terminal = new Terminal({
       cursorInactiveStyle: 'none',
+      linkHandler: { activate: openTerminalLink },
       scrollback: useWorkspace.getState().preferences.scrollback,
       scrollbar: { width: 6 },
       scrollSensitivity: 1.15,
@@ -102,6 +110,7 @@ export function TerminalView({
     enableTerminalUnicode(terminal)
     const fit = new StableCellFitAddon()
     terminal.loadAddon(fit)
+    terminal.loadAddon(new WebLinksAddon(openTerminalLink))
     terminal.open(host.current!)
     const scrolling = installTerminalScroll(terminal)
     const wheel = installTerminalWheel(terminal)

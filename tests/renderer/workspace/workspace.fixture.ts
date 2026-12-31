@@ -175,6 +175,7 @@ beforeEach(() => {
     onTerminalHost: vi.fn(() => vi.fn()),
     detachTerminal: vi.fn(),
     writeTerminal: vi.fn(),
+    openTerminalLink: vi.fn(),
     resizeTerminal: vi.fn(),
     acknowledge: vi.fn(),
   }

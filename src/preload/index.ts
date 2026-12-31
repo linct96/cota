@@ -292,6 +292,7 @@ const api: DesktopAPI = {
   detachTerminal: (id, attachmentId) => ipcRenderer.invoke('terminal:detach', id, attachmentId),
   writeTerminal: (id, data, encoding = 'utf8') =>
     ipcRenderer.invoke('terminal:write', id, data, encoding),
+  openTerminalLink: (url) => ipcRenderer.invoke('terminal:open-link', url),
   resizeTerminal: (id, cols, rows) => ipcRenderer.invoke('terminal:resize', id, cols, rows),
   acknowledge: (id, attachmentId, length) =>
     ipcRenderer.send('terminal:ack', id, attachmentId, length),

@@ -682,6 +682,7 @@ export interface DesktopAPI {
   onTerminalHost: (listener: (event: TerminalHostEvent) => void) => () => void
   detachTerminal: (id: string, attachmentId: string) => Promise<Result<void>>
   writeTerminal: (id: string, data: string, encoding?: 'utf8' | 'binary') => Promise<Result<void>>
+  openTerminalLink: (url: string) => Promise<Result<void>>
   resizeTerminal: (id: string, cols: number, rows: number) => Promise<Result<void>>
   acknowledge: (id: string, attachmentId: string, length: number) => void
   closeTerminal: (id: string) => Promise<Result<boolean>>
