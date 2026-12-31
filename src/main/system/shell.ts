@@ -54,6 +54,10 @@ export function shellEnvironment(): Record<string, string> {
     )
       env[isWindows && key.toUpperCase() === 'PATH' ? 'PATH' : key] = value
   }
+  // macOS GUI launches can omit the locale, making ls replace non-ASCII names with '?'.
+  if (process.platform === 'darwin' && !env.LC_ALL && !env.LC_CTYPE && !env.LANG) {
+    env.LC_CTYPE = 'en_US.UTF-8'
+  }
   return { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Cota' }
 }
 
