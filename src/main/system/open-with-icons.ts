@@ -5,8 +5,8 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
-  isSystemFileManagerOpener,
   MAC_OPENER_APPS,
+  isSystemFileManagerOpener,
   parseArguments,
   workspaceOpenerIconKey,
 } from '../../shared/open-with'
